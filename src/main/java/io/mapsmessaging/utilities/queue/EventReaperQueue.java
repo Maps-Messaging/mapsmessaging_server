@@ -19,6 +19,7 @@
 
 package io.mapsmessaging.utilities.queue;
 
+import io.mapsmessaging.engine.Constants;
 import io.mapsmessaging.utilities.collections.NaturalOrderedLongQueue;
 import io.mapsmessaging.utilities.collections.bitset.BitSetFactoryImpl;
 
@@ -28,11 +29,9 @@ import java.util.Queue;
 public class EventReaperQueue {
 
   private Queue<Long> localQueue;
-  private int queueSize;
 
   public EventReaperQueue() {
-    queueSize = 512;
-    localQueue = new NaturalOrderedLongQueue(0, new BitSetFactoryImpl(queueSize));
+    localQueue = new NaturalOrderedLongQueue(0, new BitSetFactoryImpl(Constants.BITSET_BLOCK_SIZE));
   }
 
   public synchronized void close() {
@@ -49,11 +48,8 @@ public class EventReaperQueue {
 
   public synchronized Queue<Long> getAndClear() {
     if(!localQueue.isEmpty()) {
-      if(localQueue.size() > queueSize && queueSize < 4096) {
-        queueSize = queueSize*2;
-      }
       Queue<Long> copy = localQueue;
-      localQueue = new NaturalOrderedLongQueue(0, new BitSetFactoryImpl(queueSize));
+      localQueue = new NaturalOrderedLongQueue(0, new BitSetFactoryImpl(Constants.BITSET_BLOCK_SIZE));
       return copy;
     }
     return new LinkedList<>();
