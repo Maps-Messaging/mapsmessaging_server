@@ -70,6 +70,7 @@ public final class InboundPublishFlow {
   private final Consumer<Runnable> resumeReads;
   private final Consumer<Throwable> failureHandler;
   private volatile long lastResumeTime;
+  private volatile String closeDiagnostics;
 
   public InboundPublishFlow(Consumer<Runnable> executeOnSelector, ReadSuspension suspendReads,
       Consumer<Runnable> resumeReads, Consumer<Throwable> failureHandler) {
@@ -100,6 +101,16 @@ public final class InboundPublishFlow {
 
   public boolean isReadPaused() {
     return paused.get() || closed.get();
+  }
+
+  public String publicationDiagnostics() {
+    return "outstanding=" + getOutstanding() + ", pendingQos1=" + getPendingQos1()
+        + ", queuedAcknowledgements=" + getQueuedAcknowledgements() + ", oldestPendingAckMillis=" + getOldestPendingAckMillis()
+        + ", publishReadPaused=" + paused.get();
+  }
+
+  public String getCloseDiagnostics() {
+    return closeDiagnostics;
   }
 
   public long getLastResumeTime() {
@@ -244,6 +255,9 @@ public final class InboundPublishFlow {
 
   private boolean closeFlow() {
     if (!closed.compareAndSet(false, true)) return false;
+    if (getOutstanding() != 0 || getPendingQos1() != 0) {
+      closeDiagnostics = publicationDiagnostics();
+    }
     PendingAck pending;
     while ((pending = acknowledgements.poll()) != null) {
       releaseReceiveCredit(pending);

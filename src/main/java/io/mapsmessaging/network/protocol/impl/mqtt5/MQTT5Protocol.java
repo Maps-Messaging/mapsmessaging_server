@@ -191,7 +191,7 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
       return;
     }
     closed = true;
-    inboundPublishes.close();
+    closeInboundPublishFlow();
     pubRelAcknowledgements.values().forEach(pending -> pending.future().completeExceptionally(new IOException("Delivery session is closed")));
     pubRelAcknowledgements.clear();
     remoteSubscriptionTracker.close();
@@ -309,6 +309,20 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
 
   public int getPendingInboundQos1() {
     return inboundPublishes.getPendingQos1();
+  }
+
+  public void logInboundPublicationDiagnostics() {
+    if (!closed && session != null) {
+      logger.log(ServerLogMessages.MQTT_INBOUND_PUBLISH_DIAGNOSTICS, getSessionId(), getVersion(), inboundPublishes.publicationDiagnostics());
+    }
+  }
+
+  private void closeInboundPublishFlow() {
+    inboundPublishes.close();
+    String diagnostics = inboundPublishes.getCloseDiagnostics();
+    if (diagnostics != null) {
+      logger.log(ServerLogMessages.MQTT_INBOUND_PUBLISH_CLOSE_DIAGNOSTICS, getSessionId(), getVersion(), diagnostics);
+    }
   }
 
   private void failInboundPublish(Throwable failure) {
@@ -512,7 +526,7 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
 
   private void closeAfterKeepAliveTimeout(Session activeSession) {
     closed = true;
-    inboundPublishes.close();
+    closeInboundPublishFlow();
     try {
       if (selectorTask.isOpen()) {
         selectorTask.close();
