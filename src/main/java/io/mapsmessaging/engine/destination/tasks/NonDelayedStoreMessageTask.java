@@ -33,12 +33,18 @@ public class NonDelayedStoreMessageTask extends StoreMessageTask {
   private final DestinationImpl destination;
   private final Message message;
   private final DestinationSubscriptionManager subscriptionManager;
+  private final boolean asynchronous;
 
   public NonDelayedStoreMessageTask(DestinationImpl destination, DestinationSubscriptionManager subscriptionManager, Message message) {
+    this(destination, subscriptionManager, message, false);
+  }
+
+  public NonDelayedStoreMessageTask(DestinationImpl destination, DestinationSubscriptionManager subscriptionManager, Message message, boolean asynchronous) {
     super();
     this.destination = destination;
     this.message = message;
     this.subscriptionManager = subscriptionManager;
+    this.asynchronous = asynchronous;
   }
 
   @Override
@@ -46,7 +52,8 @@ public class NonDelayedStoreMessageTask extends StoreMessageTask {
     destination.getStats().messagePublished();
     if (subscriptionManager.hasSubscriptions() || message.isRetain()) {
       storeMessage(destination, message);
-      Future<Response> response = destination.submit(new SubscriptionUpdateTask(destination, subscriptionManager, message));
+      SubscriptionUpdateTask update = new SubscriptionUpdateTask(destination, subscriptionManager, message);
+      Future<Response> response = asynchronous ? destination.submitSubscriptionAsync(update) : destination.submit(update);
       return new FutureResponse(response);
     }
     // We are also complete here, no queue required

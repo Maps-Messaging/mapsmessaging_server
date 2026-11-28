@@ -30,6 +30,10 @@ public interface SelectorCallback {
 
   boolean processPacket(@NonNull @NotNull Packet packet) throws IOException;
 
+  default boolean isReadPaused() {
+    return false;
+  }
+
   void close() throws IOException;
 
   String getName();

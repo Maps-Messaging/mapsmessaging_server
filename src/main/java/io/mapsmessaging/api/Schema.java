@@ -29,6 +29,7 @@ import lombok.NonNull;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.IOException;
+import java.util.concurrent.CompletableFuture;
 
 public class Schema extends Destination {
 
@@ -47,6 +48,11 @@ public class Schema extends Destination {
       throw new IOException("Invalid schema format");
     }
     return 1;
+  }
+
+  @Override
+  public CompletableFuture<Integer> storeMessageAsync(@NonNull @NotNull Message message) throws IOException {
+    return CompletableFuture.completedFuture(storeMessage(message));
   }
 
   @Override

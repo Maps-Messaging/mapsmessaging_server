@@ -32,19 +32,26 @@ public class QueueBasedStoreMessageTask extends StoreMessageTask {
   private final DestinationImpl destination;
   private final Message message;
   private final DestinationSubscriptionManager subscriptionManager;
+  private final boolean asynchronous;
 
   public QueueBasedStoreMessageTask(DestinationImpl destination, DestinationSubscriptionManager subscriptionManager, Message message) {
+    this(destination, subscriptionManager, message, false);
+  }
+
+  public QueueBasedStoreMessageTask(DestinationImpl destination, DestinationSubscriptionManager subscriptionManager, Message message, boolean asynchronous) {
     super();
     this.destination = destination;
     this.message = message;
     this.subscriptionManager = subscriptionManager;
+    this.asynchronous = asynchronous;
   }
 
   @Override
   public Response taskCall() throws Exception {
     storeMessage(destination, message);
     destination.getStats().messagePublished();
-    Future<Response> response = destination.submit(new SubscriptionUpdateTask(destination, subscriptionManager, message));
+    SubscriptionUpdateTask update = new SubscriptionUpdateTask(destination, subscriptionManager, message);
+    Future<Response> response = asynchronous ? destination.submitSubscriptionAsync(update) : destination.submit(update);
     return new FutureResponse(response);
   }
 }

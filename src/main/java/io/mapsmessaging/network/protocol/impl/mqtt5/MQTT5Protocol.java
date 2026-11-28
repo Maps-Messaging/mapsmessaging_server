@@ -40,6 +40,7 @@ import io.mapsmessaging.network.io.Packet;
 import io.mapsmessaging.network.io.ServerPacket;
 import io.mapsmessaging.network.protocol.EndOfBufferException;
 import io.mapsmessaging.network.protocol.Protocol;
+import io.mapsmessaging.network.protocol.impl.mqtt.InboundPublishFlow;
 import io.mapsmessaging.network.protocol.impl.mqtt.MqttKeepAliveManager;
 import io.mapsmessaging.network.protocol.impl.mqtt.PacketIdManager;
 import io.mapsmessaging.network.protocol.impl.mqtt.RemoteSubscriptionProtocol;
@@ -78,6 +79,7 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
   private final PacketFactory5 packetFactory;
 
   private final MqttKeepAliveManager keepAliveManager;
+  private final InboundPublishFlow inboundPublishes;
 
   @Getter
   private final PacketListenerFactory5 packetListenerFactory;
@@ -153,6 +155,8 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
     minimumKeepAlive = mqttConfig.getMinServerKeepAlive();
     keepAliveManager = new MqttKeepAliveManager();
     createSelectorTask(false);
+    inboundPublishes = new InboundPublishFlow(endPoint::executeOnSelector, () -> selectorTask.suspendReads(),
+        beforeReplay -> selectorTask.resumeReadsOnSelector(beforeReplay), this::failInboundPublish);
     packetListenerFactory = new PacketListenerFactory5();
     packetFactory = new PacketFactory5(this);
     closed = false;
@@ -187,6 +191,7 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
       return;
     }
     closed = true;
+    inboundPublishes.close();
     pubRelAcknowledgements.values().forEach(pending -> pending.future().completeExceptionally(new IOException("Delivery session is closed")));
     pubRelAcknowledgements.clear();
     remoteSubscriptionTracker.close();
@@ -277,6 +282,42 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
       throw new java.io.UncheckedIOException((IOException) error);
     }
     completedConnection();
+  }
+
+  @Override
+  public boolean isReadPaused() {
+    return inboundPublishes.isReadPaused();
+  }
+
+  public int getOutstandingPublishes() {
+    return inboundPublishes.getOutstanding();
+  }
+
+  public void submitInboundPublish(Session candidate, InboundPublishFlow.Storage storage, PubAck5 response, boolean useResult) throws IOException {
+    inboundPublishes.submit(storage, response == null ? null : (matched, sent) -> {
+      if (isDeliverySessionActive(candidate) && !isClosing && !endPoint.isClosed()) {
+        if (useResult) {
+          response.setStatusCode(matched == 0 ? StatusCode.NO_MATCHING_SUBSCRIBERS : StatusCode.SUCCESS);
+        }
+        response.setCallback(sent);
+        handleResponse(response);
+      } else {
+        sent.run();
+      }
+    });
+  }
+
+  public int getPendingInboundQos1() {
+    return inboundPublishes.getPendingQos1();
+  }
+
+  private void failInboundPublish(Throwable failure) {
+    logger.log(ServerLogMessages.MQTT_PUBLISH_STORE_FAILED, failure);
+    try {
+      endPoint.close();
+    } catch (IOException closeFailure) {
+      logger.log(ServerLogMessages.END_POINT_CLOSE_EXCEPTION, closeFailure);
+    }
   }
 
   /** Called after CONNACK and before waking engine deliveries already accepted at PUBREC. */
@@ -374,7 +415,7 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
     if (!isClosing) {
       int pos = packet.position();
       try {
-        while (packet.hasRemaining() && !isEstablishmentPending()) {
+        while (packet.hasRemaining() && !isEstablishmentPending() && !isReadPaused()) {
           handleMQTTEvent(packet);
           pos = packet.position();
         }
@@ -454,11 +495,13 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
       long now = System.currentTimeMillis();
       MqttKeepAliveManager.Action action = endPoint.isClient()
           ? keepAliveManager.checkClient(now, endPoint.getLastWrite(), keepAlive)
-          : keepAliveManager.checkServer(now, endPoint.getLastRead(), keepAlive);
+          : isReadPaused() ? MqttKeepAliveManager.Action.NONE
+              : keepAliveManager.checkServer(now, Math.max(endPoint.getLastRead(), inboundPublishes.getLastResumeTime()), keepAlive);
       if (action == MqttKeepAliveManager.Action.SEND_PING) {
         logger.log(ServerLogMessages.MQTT5_KEEP_ALIVE_CHECK, keepAlive);
         writeFrame(new PingReq5());
-      } else if (action == MqttKeepAliveManager.Action.DISCONNECT) {
+      } else if (action == MqttKeepAliveManager.Action.DISCONNECT && !isReadPaused()
+          && (inboundPublishes.getLastResumeTime() == 0L || now - inboundPublishes.getLastResumeTime() >= keepAlive)) {
         logger.log(ServerLogMessages.MQTT_DISCONNECT_TIMEOUT);
         closeAfterKeepAliveTimeout(activeSession);
       }
@@ -469,6 +512,7 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
 
   private void closeAfterKeepAliveTimeout(Session activeSession) {
     closed = true;
+    inboundPublishes.close();
     try {
       if (selectorTask.isOpen()) {
         selectorTask.close();

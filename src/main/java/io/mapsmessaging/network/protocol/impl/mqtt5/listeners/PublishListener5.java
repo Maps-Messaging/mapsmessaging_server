@@ -31,7 +31,6 @@ import io.mapsmessaging.engine.destination.MessageOverrides;
 import io.mapsmessaging.logging.ServerLogMessages;
 import io.mapsmessaging.network.io.EndPoint;
 import io.mapsmessaging.network.protocol.Protocol;
-import io.mapsmessaging.network.protocol.impl.mqtt.packet.MQTTPacket;
 import io.mapsmessaging.network.protocol.impl.mqtt.packet.MalformedException;
 import io.mapsmessaging.network.protocol.impl.mqtt5.MQTT5Protocol;
 import io.mapsmessaging.network.protocol.impl.mqtt5.TopicAliasMapping;
@@ -46,6 +45,7 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 public class PublishListener5 extends PacketListener5 {
@@ -131,10 +131,12 @@ public class PublishListener5 extends PacketListener5 {
       response = new PubAck5(publish.getPacketId(), StatusCode.SUCCESS);
     } else if (publish.getQos().equals(QualityOfService.EXACTLY_ONCE)) {
       response = new PubRec5(publish.getPacketId());
-      long id = publish.getPacketId();
+    }
+    if (response != null) {
       List<Long> outstanding = ((MQTT5Protocol) protocol).getClientOutstanding();
-      if (outstanding.size() >= ((MQTT5Protocol) protocol).getServerReceiveMaximum()) {
-        logger.log(ServerLogMessages.MQTT5_EXCEED_MAXIMUM, outstanding.size(), ((MQTT5Protocol) protocol).getServerReceiveMaximum());
+      int pending = outstanding.size() + ((MQTT5Protocol) protocol).getPendingInboundQos1();
+      if (pending >= ((MQTT5Protocol) protocol).getServerReceiveMaximum()) {
+        logger.log(ServerLogMessages.MQTT5_EXCEED_MAXIMUM, pending, ((MQTT5Protocol) protocol).getServerReceiveMaximum());
         ((MQTT5Protocol) protocol).setClosing(true);
         Disconnect5 disconnect5 = new Disconnect5(StatusCode.RECEIVE_MAXIMUM_EXCEEDED);
         disconnect5.setCallback(() -> SimpleTaskScheduler.getInstance().schedule(() -> {
@@ -146,7 +148,9 @@ public class PublishListener5 extends PacketListener5 {
         }, 100, TimeUnit.MILLISECONDS));
         return disconnect5;
       }
-      outstanding.add(id);
+      if (publish.getQos().equals(QualityOfService.EXACTLY_ONCE)) {
+        outstanding.add((long) publish.getPacketId());
+      }
     }
 
     if (!publish.getDestinationName().startsWith("$") || publish.getDestinationName().toLowerCase().startsWith(DestinationMode.SCHEMA.getNamespace())) {
@@ -201,7 +205,7 @@ public class PublishListener5 extends PacketListener5 {
       }
       String lookup = protocol.parseForLookup(destinationName);
       if(lookup.startsWith("$") && !publish.getDestinationName().toLowerCase().startsWith("$schema")){
-        return response;
+        return completeImmediateResponse((MQTT5Protocol) protocol, session, response);
       }
       try {
         Message message =
@@ -221,7 +225,19 @@ public class PublishListener5 extends PacketListener5 {
           message = parsed.getMessage();
           Destination destination = session.findDestination(lookup, DestinationType.TOPIC).get();
           if (destination != null) {
-            sent = processMessage(message, publish, session, response, destination);
+            if (publish.getQos().equals(QualityOfService.EXACTLY_ONCE)) {
+              sent = processTransactionalMessage(message, publish, session, destination);
+            } else {
+              if (response instanceof PubAck5 && session.getTransaction(session.getName() + "_" + publish.getPacketId()) != null) {
+                logger.log(ServerLogMessages.MQTT_DUPLICATE_EVENT_RECEIVED, publish.getPacketId());
+                response.setStatusCode(StatusCode.PACKET_IDENTIFIER_INUSE);
+                return completeImmediateResponse((MQTT5Protocol) protocol, session, response);
+              }
+              Message accepted = message;
+              ((MQTT5Protocol) protocol).submitInboundPublish(session, () -> destination.storeMessageAsync(accepted),
+                  response instanceof PubAck5 ack ? ack : null, true);
+              return null;
+            }
           }
         }
 
@@ -245,27 +261,26 @@ public class PublishListener5 extends PacketListener5 {
         response.setStatusCode(StatusCode.NOT_AUTHORISED); // Can not publish to $ topics
       }
     }
+    return completeImmediateResponse((MQTT5Protocol) protocol, session, response);
+  }
+
+  private MQTTPacket5 completeImmediateResponse(MQTT5Protocol protocol, Session session, PublishMonitorPacket5 response) throws IOException {
+    if (response instanceof PubAck5 ack) {
+      protocol.submitInboundPublish(session, () -> CompletableFuture.completedFuture(0), ack, false);
+      return null;
+    }
     return response;
   }
 
-  private int processMessage(Message message, Publish5 publish, Session session, MQTTPacket response, Destination destination) throws IOException {
-    if (response != null) {
-      Transaction transaction;
-      try {
-
-        transaction = session.startTransaction(session.getName() + "_" + publish.getPacketId());
-      } catch (TransactionException e) {
-        logger.log(ServerLogMessages.MQTT_DUPLICATE_EVENT_RECEIVED, publish.getPacketId());
-        return -1;
-      }
-      transaction.add(destination, message);
-      if (publish.getQos().equals(QualityOfService.AT_LEAST_ONCE)) {
-        transaction.commit();
-        session.closeTransaction(transaction);
-      }
-      return 1;
-    } else {
-      return destination.storeMessage(message);
+  private int processTransactionalMessage(Message message, Publish5 publish, Session session, Destination destination) throws IOException {
+    Transaction transaction;
+    try {
+      transaction = session.startTransaction(session.getName() + "_" + publish.getPacketId());
+    } catch (TransactionException e) {
+      logger.log(ServerLogMessages.MQTT_DUPLICATE_EVENT_RECEIVED, publish.getPacketId());
+      return -1;
     }
+    transaction.add(destination, message);
+    return 1;
   }
 }

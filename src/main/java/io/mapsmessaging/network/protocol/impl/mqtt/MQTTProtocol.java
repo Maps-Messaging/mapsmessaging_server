@@ -69,6 +69,7 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
   private final PacketListenerFactory packetListenerFactory;
 
   private final MqttKeepAliveManager keepAliveManager;
+  private final InboundPublishFlow inboundPublishes;
   @Getter
   private final PacketIdManager packetIdManager;
   private record PubRelGate(io.mapsmessaging.storage.delivery.PacketIdStore.Delivery delivery,
@@ -104,6 +105,8 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
     keepAlive = mqttConfig.getMaxServerKeepAlive() * 1000L;
     keepAliveManager = new MqttKeepAliveManager();
     createSelectorTask(false);
+    inboundPublishes = new InboundPublishFlow(endPoint::executeOnSelector, () -> selectorTask.suspendReads(),
+        beforeReplay -> selectorTask.resumeReadsOnSelector(beforeReplay), this::failInboundPublish);
     packetListenerFactory = new PacketListenerFactory();
     packetFactory = new PacketFactory(this);
     closed = false;
@@ -123,6 +126,7 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
       return;
     }
     closed = true;
+    inboundPublishes.close();
     pubRelAcknowledgements.values().forEach(pending -> pending.future().completeExceptionally(new IOException("Delivery session is closed")));
     pubRelAcknowledgements.clear();
     remoteSubscriptionTracker.close();
@@ -248,6 +252,35 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
     completedConnection();
   }
 
+  @Override
+  public boolean isReadPaused() {
+    return inboundPublishes.isReadPaused();
+  }
+
+  public int getOutstandingPublishes() {
+    return inboundPublishes.getOutstanding();
+  }
+
+  public void submitInboundPublish(Session candidate, InboundPublishFlow.Storage storage, MQTTPacket response) throws IOException {
+    inboundPublishes.submit(storage, response == null ? null : (matched, sent) -> {
+      if (isDeliverySessionActive(candidate) && !endPoint.isClosed()) {
+        response.setCallback(sent);
+        writeFrame(response);
+      } else {
+        sent.run();
+      }
+    });
+  }
+
+  private void failInboundPublish(Throwable failure) {
+    logger.log(ServerLogMessages.MQTT_PUBLISH_STORE_FAILED, failure);
+    try {
+      endPoint.close();
+    } catch (IOException closeFailure) {
+      logger.log(ServerLogMessages.END_POINT_CLOSE_EXCEPTION, closeFailure);
+    }
+  }
+
   /** Called after CONNACK and before waking engine deliveries already accepted at PUBREC. */
   public boolean isDeliverySessionActive(Session candidate) {
     return !closed && session == candidate && candidate != null && !candidate.isClosed();
@@ -339,7 +372,7 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
     int pos = packet.position();
     try {
       boolean resume = false;
-      while (packet.hasRemaining() && !isEstablishmentPending()) {
+      while (packet.hasRemaining() && !isEstablishmentPending() && !isReadPaused()) {
         resume = handleMQTTEvent(packet);
         pos = packet.position();
         if (rejectingConnection) {
@@ -400,11 +433,13 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
       long now = System.currentTimeMillis();
       MqttKeepAliveManager.Action action = endPoint.isClient()
           ? keepAliveManager.checkClient(now, endPoint.getLastWrite(), keepAlive)
-          : keepAliveManager.checkServer(now, endPoint.getLastRead(), keepAlive);
+          : isReadPaused() ? MqttKeepAliveManager.Action.NONE
+              : keepAliveManager.checkServer(now, Math.max(endPoint.getLastRead(), inboundPublishes.getLastResumeTime()), keepAlive);
       if (action == MqttKeepAliveManager.Action.SEND_PING) {
         logger.log(ServerLogMessages.MQTT_KEEPALIVE_TIMOUT, keepAlive);
         writeFrame(new PingReq());
-      } else if (action == MqttKeepAliveManager.Action.DISCONNECT) {
+      } else if (action == MqttKeepAliveManager.Action.DISCONNECT && !isReadPaused()
+          && (inboundPublishes.getLastResumeTime() == 0L || now - inboundPublishes.getLastResumeTime() >= keepAlive)) {
         logger.log(ServerLogMessages.MQTT_DISCONNECT_TIMEOUT);
         closeAfterKeepAliveTimeout(activeSession);
       }
@@ -415,6 +450,7 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
 
   private void closeAfterKeepAliveTimeout(Session activeSession) {
     closed = true;
+    inboundPublishes.close();
     try {
       if (selectorTask.isOpen()) {
         selectorTask.close();

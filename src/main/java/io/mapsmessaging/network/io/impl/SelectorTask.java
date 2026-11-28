@@ -181,8 +181,10 @@ public class SelectorTask implements Selectable {
         beforeReplay.run();
         readTask.processBufferedData();
         synchronized (this) {
-          readsSuspended = false;
-          if (isOpen && !endPoint.isClosed() && readRequested) register(OP_READ);
+          if (!readTask.isReadPaused()) {
+            readsSuspended = false;
+            if (isOpen && !endPoint.isClosed() && readRequested) register(OP_READ);
+          }
         }
       } catch (IOException | RuntimeException failure) {
         logger.log(ServerLogMessages.READ_TASK_EXCEPTION, failure);

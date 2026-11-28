@@ -88,6 +88,8 @@ public class PublishListener extends PacketListener {
     if (!lookup.startsWith("$") || publish.getDestinationName().toLowerCase().startsWith(DestinationMode.SCHEMA.getNamespace())) {
       try {
         processValidDestinations(publish, session, protocol, response, endPoint);
+      } catch (IOException e) {
+        handleStoreFailure(endPoint, e);
       } catch (ExecutionException e) {
         try {
           protocol.close();
@@ -98,13 +100,21 @@ public class PublishListener extends PacketListener {
         Thread.currentThread().interrupt();
       }
     } else {
+      if (response instanceof PubAck) {
+        try {
+          ((MQTTProtocol) protocol).submitInboundPublish(session, () -> CompletableFuture.completedFuture(0), response);
+        } catch (IOException failure) {
+          handleStoreFailure(endPoint, failure);
+        }
+        return null;
+      }
       return response;
     }
     return null;
   }
 
   private void processValidDestinations(Publish publish, Session session, Protocol protocol, MQTTPacket response, EndPoint endPoint)
-      throws ExecutionException, InterruptedException {
+      throws ExecutionException, InterruptedException, IOException {
     Message message = createMessage(
         publish.getPayload(),
         publish.getPriority(),
@@ -120,19 +130,38 @@ public class PublishListener extends PacketListener {
       sendMessage(message, lookup, session, publish, protocol, response, endPoint);
     }
     else{
-      if (response != null) {
+      if (response instanceof PubAck) {
+        ((MQTTProtocol) protocol).submitInboundPublish(session, () -> CompletableFuture.completedFuture(0), response);
+      } else if (response != null) {
         ((MQTTProtocol) protocol).writeFrame(response);
       }
     }
   }
 
-  private void sendMessage(Message message, String lookup, Session session, Publish publish, Protocol protocol, MQTTPacket response,EndPoint endPoint) throws ExecutionException, InterruptedException {
+  private void sendMessage(Message message, String lookup, Session session, Publish publish, Protocol protocol, MQTTPacket response,EndPoint endPoint) throws ExecutionException, InterruptedException, IOException {
 
     CompletableFuture<Destination> future = session.findDestination(lookup, DestinationType.TOPIC);
+    if (!publish.getQos().equals(QualityOfService.EXACTLY_ONCE)) {
+      Destination destination = future.get();
+      if (destination != null) {
+        Message accepted = filterMessage(message, protocol, lookup);
+        if (accepted == null) {
+          if (response != null) {
+            ((MQTTProtocol) protocol).submitInboundPublish(session, () -> CompletableFuture.completedFuture(0), response);
+          }
+        } else if (response != null && session.getTransaction(session.getName() + "_" + publish.getPacketId()) != null) {
+          logger.log(ServerLogMessages.MQTT_DUPLICATE_EVENT_RECEIVED, publish.getPacketId());
+          ((MQTTProtocol) protocol).submitInboundPublish(session, () -> CompletableFuture.completedFuture(0), response);
+        } else {
+          ((MQTTProtocol) protocol).submitInboundPublish(session, () -> destination.storeMessageAsync(accepted), response);
+        }
+      }
+      return;
+    }
     future.thenApply(destination -> {
       if (destination != null) {
         try {
-          processMessage(message, publish, protocol, session, response, destination, lookup);
+          processTransactionalMessage(message, publish, protocol, session, destination, lookup);
           if (response != null) {
             ((MQTTProtocol) protocol).writeFrame(response);
           }
@@ -152,7 +181,7 @@ public class PublishListener extends PacketListener {
   }
 
 
-  private void processMessage(Message message, Publish publish, Protocol protocol, Session session, MQTTPacket response, Destination destination, String topicName) throws IOException {
+  private Message filterMessage(Message message, Protocol protocol, String topicName) {
     Analyser analyser = protocol.getTopicNameAnalyserMap().get(topicName);
     if(analyser == null && !protocol.getResourceNameAnalyserMap().isEmpty()){
       for(Map.Entry<String, StatisticsConfigDTO> entry:protocol.getResourceNameAnalyserMap().entrySet()){
@@ -166,32 +195,34 @@ public class PublishListener extends PacketListener {
 
     ParserExecutor parserExecutor = protocol.getParser(topicName);
     if(parserExecutor != null && !parserExecutor.evaluate(message)){
-      return;
+      return null;
     }
     if(analyser != null){
       message = analyser.ingest(message);
-      if(message == null){
-        return;
-      }
     }
+    return message;
+  }
 
+  private void processTransactionalMessage(Message message, Publish publish, Protocol protocol, Session session, Destination destination, String topicName) throws IOException {
+    message = filterMessage(message, protocol, topicName);
+    if (message == null) return;
+    Transaction transaction = null;
+    try {
+      transaction = session.startTransaction(session.getName() + "_" + publish.getPacketId());
+    } catch (TransactionException e) {
+      logger.log(ServerLogMessages.MQTT_DUPLICATE_EVENT_RECEIVED, publish.getPacketId());
+    }
+    if (transaction != null) {
+      transaction.add(destination, message);
+    }
+  }
 
-    if (response != null) {
-      Transaction transaction = null;
-      try {
-        transaction = session.startTransaction(session.getName() + "_" + publish.getPacketId());
-      } catch (TransactionException e) {
-        logger.log(ServerLogMessages.MQTT_DUPLICATE_EVENT_RECEIVED, publish.getPacketId());
-      }
-      if (transaction != null) {
-        transaction.add(destination, message);
-        if (publish.getQos().equals(QualityOfService.AT_LEAST_ONCE)) {
-          transaction.commit();
-          session.closeTransaction(transaction);
-        }
-      }
-    } else {
-      destination.storeMessage(message);
+  private void handleStoreFailure(EndPoint endPoint, IOException failure) {
+    logger.log(ServerLogMessages.MQTT_PUBLISH_STORE_FAILED, failure);
+    try {
+      endPoint.close();
+    } catch (IOException ignored) {
+      // Already handling a storage failure.
     }
   }
 }

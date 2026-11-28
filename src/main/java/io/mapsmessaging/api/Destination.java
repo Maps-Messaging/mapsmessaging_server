@@ -37,6 +37,7 @@ import lombok.NonNull;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.IOException;
+import java.util.concurrent.CompletableFuture;
 
 /**
  * Generic destination class
@@ -60,6 +61,17 @@ public class Destination implements BaseDestination {
 
   @Override
   public int storeMessage(@NonNull @NotNull Message message) throws IOException {
+    prepareMessage(message);
+    return destinationImpl.storeMessage(message);
+  }
+
+  /** Store and forward using the asynchronous engine path, with the same publish checks. */
+  public CompletableFuture<Integer> storeMessageAsync(@NonNull @NotNull Message message) throws IOException {
+    prepareMessage(message);
+    return destinationImpl.storeMessageAsync(message);
+  }
+
+  private void prepareMessage(Message message) throws IOException {
     if(destinationImpl.getSchema() != null) {
       // Ensure the schema is applied to the incoming message
       String schemaId = destinationImpl.getSchema().getUniqueId();
@@ -88,7 +100,6 @@ public class Destination implements BaseDestination {
         throw new IOException("You don't have permission to publish to this resource");
       }
     }
-    return destinationImpl.storeMessage(message);
   }
 
   @Override

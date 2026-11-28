@@ -26,6 +26,7 @@ import lombok.NonNull;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.IOException;
+import java.util.concurrent.CompletableFuture;
 
 public class Metrics extends Destination {
 
@@ -37,6 +38,11 @@ public class Metrics extends Destination {
   public int storeMessage(@NonNull @NotNull Message message) throws IOException {
     // No we don't store events for metrics
     return 0;
+  }
+
+  @Override
+  public CompletableFuture<Integer> storeMessageAsync(@NonNull @NotNull Message message) throws IOException {
+    return CompletableFuture.completedFuture(storeMessage(message));
   }
 
   @Override

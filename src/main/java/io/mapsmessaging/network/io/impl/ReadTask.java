@@ -71,6 +71,7 @@ public class ReadTask implements Selectable {
 
   @Override
   public void selected(Selectable selectable, Selector selector, int selection) {
+    if (isReadPaused()) return;
     try {
       if (readDelay > 0 && underflow > readFragmentation) {
         underflow = 0;
@@ -85,7 +86,7 @@ public class ReadTask implements Selectable {
         ThreadContext.put("session", selectorCallback.getSessionId());
         ThreadContext.put("version", selectorCallback.getVersion());
         read();
-        if (packet.position() == packet.capacity()) {
+        if (packet.position() == packet.capacity() && !isReadPaused()) {
           packet.clear();
         }
       }
@@ -126,16 +127,22 @@ public class ReadTask implements Selectable {
     }
   }
 
+  boolean isReadPaused() {
+    return selectorCallback.isReadPaused();
+  }
+
   void processBufferedData() throws IOException {
+    if (isReadPaused()) return;
     if (packet.position() > 0) {
       handleDataToProcess(0);
     }
-    if (hasBufferedReadData()) {
+    if (!isReadPaused() && hasBufferedReadData()) {
       read();
     }
   }
 
   public void read() throws IOException {
+    if (isReadPaused()) return;
     int response;
     do {
       response = endPoint.readPacket(packet);
@@ -153,7 +160,7 @@ public class ReadTask implements Selectable {
         }
         return;
       }
-    } while (hasBufferedReadData() && packet.hasRemaining());
+    } while (!isReadPaused() && hasBufferedReadData() && packet.hasRemaining());
   }
 
   private boolean hasBufferedReadData() {

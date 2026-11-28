@@ -72,6 +72,7 @@ import java.util.List;
 import java.util.Queue;
 import java.util.UUID;
 import java.util.concurrent.*;
+import java.util.function.Consumer;
 
 /**
  * This class represents a mechanism for clients to publish to a known point, subscribe to this point and the complex mechanisms around that, including transactional publishing,
@@ -687,6 +688,17 @@ public class DestinationImpl implements BaseDestination {
    */
   @Override
   public int storeMessage(@NonNull @NotNull Message message) throws IOException {
+    return handleTask(createStoreMessageTask(message, false));
+  }
+
+  /** The future completes after storage and any subscription update, without waiting on the caller. */
+  public CompletableFuture<Integer> storeMessageAsync(@NonNull @NotNull Message message) throws IOException {
+    Callable<Response> task = createStoreMessageTask(message, true);
+    return submitWithCompletion(task, work -> resourceTaskQueue.submitAsync(work, PUBLISH_PRIORITY))
+        .thenCompose(DestinationImpl::publicationResult);
+  }
+
+  private Callable<Response> createStoreMessageTask(Message message, boolean asynchronous) throws IOException {
     if(message.isBound()){
       throw new IOException("Message is bound to another destination, can not loop events");
     }
@@ -696,12 +708,12 @@ public class DestinationImpl implements BaseDestination {
       task = new DelayedStoreMessageTask(this, message, delayedMessageManager, message.getDelayed());
     } else {
       if (getResourceType().isTopic()) {
-        task = new NonDelayedStoreMessageTask(this, subscriptionManager, message);
+        task = new NonDelayedStoreMessageTask(this, subscriptionManager, message, asynchronous);
       } else {
-        task = new QueueBasedStoreMessageTask(this, subscriptionManager, message);
+        task = new QueueBasedStoreMessageTask(this, subscriptionManager, message, asynchronous);
       }
     }
-    return handleTask(task);
+    return task;
   }
   //</editor-fold>
 
@@ -815,6 +827,44 @@ public class DestinationImpl implements BaseDestination {
    */
   public Future<Response> submit(@NonNull @NotNull Callable<Response> task) {
     return subscriptionTaskQueue.submit(task);
+  }
+
+  /** Completion-aware subscription submission used only by asynchronous publications. */
+  public CompletableFuture<Response> submitSubscriptionAsync(@NonNull @NotNull Callable<Response> task) {
+    return submitWithCompletion(task, work -> subscriptionTaskQueue.submitAsync(work));
+  }
+
+  private static CompletableFuture<Response> submitWithCompletion(Callable<Response> task, Consumer<Callable<Response>> submitter) {
+    CompletableFuture<Response> completion = new CompletableFuture<>();
+    try {
+      submitter.accept(() -> {
+        try {
+          Response response = task.call();
+          completion.complete(response);
+          return response;
+        } catch (Exception | Error failure) {
+          completion.completeExceptionally(failure);
+          throw failure;
+        }
+      });
+    } catch (RuntimeException failure) {
+      completion.completeExceptionally(failure);
+    }
+    return completion;
+  }
+
+  private static CompletableFuture<Integer> publicationResult(Response response) {
+    if (response instanceof FutureResponse nested) {
+      if (nested.getResponse() instanceof CompletableFuture<?> completion) {
+        return completion.thenApply(DestinationImpl::publishedCount);
+      }
+      return CompletableFuture.failedFuture(new IOException("Asynchronous publication returned a non-completable subscription response"));
+    }
+    return CompletableFuture.completedFuture(publishedCount(response));
+  }
+
+  private static int publishedCount(Object response) {
+    return response instanceof LongResponse count ? (int) count.getResponse() : 0;
   }
 
   /**
