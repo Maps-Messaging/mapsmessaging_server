@@ -29,6 +29,11 @@ import lombok.EqualsAndHashCode;
 public class MqttV5ProtocolInformation extends ProtocolInformationDTO {
 
   private SessionInformationDTO sessionInfo;
+  private int outstandingPublishes;
+  private int pendingQos1;
+  private int queuedAcknowledgements;
+  private long oldestPendingAckMillis;
+  private boolean publishReadPaused;
 
   public MqttV5ProtocolInformation() {
     type = "mqttV5";

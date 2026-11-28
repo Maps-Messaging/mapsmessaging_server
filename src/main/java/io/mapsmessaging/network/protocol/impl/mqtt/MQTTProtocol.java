@@ -567,6 +567,11 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
   public ProtocolInformationDTO getInformation() {
     MqttProtocolInformation information = new MqttProtocolInformation();
     updateInformation(information);
+    information.setOutstandingPublishes(inboundPublishes.getOutstanding());
+    information.setPendingQos1(inboundPublishes.getPendingQos1());
+    information.setQueuedAcknowledgements(inboundPublishes.getQueuedAcknowledgements());
+    information.setOldestPendingAckMillis(inboundPublishes.getOldestPendingAckMillis());
+    information.setPublishReadPaused(inboundPublishes.isReadPaused());
     Session currentSession = session;
     if (currentSession != null) {
       information.setSessionInfo(currentSession.getSessionInformation());

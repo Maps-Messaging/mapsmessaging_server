@@ -49,6 +49,7 @@ public final class InboundPublishFlow {
 
   private static final class PendingAck {
     private final Acknowledgement acknowledgement;
+    private final long submittedNanos = System.nanoTime();
     private final CompletableFuture<Integer> completion = new CompletableFuture<>();
     private final AtomicBoolean receiveCreditReleased = new AtomicBoolean();
 
@@ -85,6 +86,16 @@ public final class InboundPublishFlow {
   /** QoS 1 receive slots remain occupied until the PUBACK is written, not just queued. */
   public int getPendingQos1() {
     return pendingQos1.get();
+  }
+
+  /** Age of the oldest acknowledgement still awaiting dispatch, including engine processing. */
+  public long getOldestPendingAckMillis() {
+    PendingAck head = acknowledgements.peek();
+    return head == null ? 0L : java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(Math.max(0L, System.nanoTime() - head.submittedNanos));
+  }
+
+  public int getQueuedAcknowledgements() {
+    return acknowledgements.size();
   }
 
   public boolean isReadPaused() {
