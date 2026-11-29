@@ -83,9 +83,11 @@ public class DestinationStatusTopic extends SystemTopic {
       destinationStatusList = new ArrayList<>();
       for(String destinationName:destinations){
         try {
-          DestinationImpl destination = MessageDaemon.getInstance().getDestinationManager().find(destinationName).get();
-          if (destination != null && !destination.getFullyQualifiedNamespace().startsWith("$SYS")) {
-            destinationStatusList.add(DestinationStatusHelper.createDestination(destination));
+          if(destinationName != null) {
+            DestinationImpl destination = MessageDaemon.getInstance().getDestinationManager().find(destinationName).get();
+            if (destination != null && !destination.getFullyQualifiedNamespace().startsWith("$SYS")) {
+              destinationStatusList.add(DestinationStatusHelper.createDestination(destination));
+            }
           }
         } catch(InterruptedException | ExecutionException e){
           Thread.currentThread().interrupt();
