@@ -52,6 +52,8 @@ public class SelectorTask implements Selectable {
 
   private int selectionOps;
   private boolean readsSuspended;
+  private volatile boolean fragmentationSuspended;
+  private boolean fragmentationReplayPending;
   private boolean readRequested;
   private FutureTask<SelectionKey> future;
   private SelectionKey selectionKey;
@@ -113,7 +115,7 @@ public class SelectorTask implements Selectable {
   public synchronized void register(int selection) throws IOException {
     if ((selection & OP_READ) != 0) {
       readRequested = true;
-      if (readsSuspended) {
+      if (readsSuspended || fragmentationSuspended) {
         selection &= ~OP_READ;
         if (selection == 0) return;
       }
@@ -179,6 +181,15 @@ public class SelectorTask implements Selectable {
       if (!isOpen || endPoint.isClosed()) return;
       try {
         beforeReplay.run();
+        synchronized (this) {
+          if (fragmentationSuspended) {
+            if (!readTask.isReadPaused()) {
+              readsSuspended = false;
+              fragmentationReplayPending = true;
+            }
+            return;
+          }
+        }
         readTask.processBufferedData();
         synchronized (this) {
           if (!readTask.isReadPaused()) {
@@ -193,11 +204,69 @@ public class SelectorTask implements Selectable {
     });
   }
 
+  /**
+   * Delay only reads; write interest and the selector attachment remain owned by this task.
+   * Called on the selector when the fragmentation threshold is reached.
+   */
+  synchronized boolean suspendFragmentedReads(int delayMillis) throws IOException {
+    if (!isOpen || endPoint.isClosed() || fragmentationSuspended) return false;
+    logFragmentationWriteMismatch();
+    fragmentationSuspended = true;
+    selectionOps &= ~OP_READ;
+    register(0);
+    logger.log(ServerLogMessages.SELECTOR_FRAGMENTATION_DELAY, endPoint.getName(),
+        readTask.selectorCallback.getSessionId(), delayMillis, selectorOpToString(selectionOps));
+    return true;
+  }
+
+  void resumeFragmentedReadsOnSelector() {
+    endPoint.executeOnSelector(() -> {
+      if (!isOpen || endPoint.isClosed()) return;
+      try {
+        boolean replay;
+        synchronized (this) {
+          if (!fragmentationSuspended) return;
+          boolean mismatch = logFragmentationWriteMismatch();
+          fragmentationSuspended = false;
+          replay = fragmentationReplayPending && !readsSuspended && !readTask.isReadPaused() && readRequested;
+          fragmentationReplayPending = false;
+          if (!replay) {
+            if (!readsSuspended && !readTask.isReadPaused() && readRequested) {
+              register(OP_READ);
+            } else if (mismatch) {
+              register(0);
+            }
+            return;
+          }
+          if (mismatch) register(0);
+        }
+        readTask.processBufferedData();
+        synchronized (this) {
+          if (isOpen && !endPoint.isClosed() && !readsSuspended && !readTask.isReadPaused() && readRequested) {
+            register(OP_READ);
+          }
+        }
+      } catch (IOException | RuntimeException failure) {
+        logger.log(ServerLogMessages.READ_TASK_EXCEPTION, failure);
+        readTask.closeProtocol();
+      }
+    });
+  }
+
+  private boolean logFragmentationWriteMismatch() {
+    if (selectionKey == null || !selectionKey.isValid()) return false;
+    int actual = selectionKey.interestOps();
+    if (((actual ^ selectionOps) & OP_WRITE) == 0) return false;
+    logger.log(ServerLogMessages.SELECTOR_FRAGMENTATION_WRITE_MISMATCH, endPoint.getName(),
+        readTask.selectorCallback.getSessionId(), selectorOpToString(selectionOps), selectorOpToString(actual));
+    return true;
+  }
+
   @Override
   public void selected(Selectable selectable, Selector selector, int selection) {
     if (isOpen) {
       logger.log(ServerLogMessages.SELECTOR_CALLED_BACK, selectorOpToString(selection));
-      if ((selection & OP_READ) != 0) {
+      if ((selection & OP_READ) != 0 && !fragmentationSuspended) {
         logger.log(ServerLogMessages.SELECTOR_READ_TASK);
         readTask.selected(selectable, selector, OP_READ);
       }

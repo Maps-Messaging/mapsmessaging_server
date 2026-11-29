@@ -75,9 +75,16 @@ public class ReadTask implements Selectable {
     try {
       if (readDelay > 0 && underflow > readFragmentation) {
         underflow = 0;
-        endPoint.deregister(SelectionKey.OP_READ);
-        if (!endPoint.isClosed()) {
-          SimpleTaskScheduler.getInstance().schedule(new ScheduledRead(selectable), readDelay, TimeUnit.MILLISECONDS);
+        if (selectable instanceof SelectorTask task) {
+          if (task.suspendFragmentedReads(readDelay)) {
+            SimpleTaskScheduler.getInstance().schedule(task::resumeFragmentedReadsOnSelector, readDelay, TimeUnit.MILLISECONDS);
+          }
+        } else {
+          // Directly registered read tasks retain their existing fragmentation delay.
+          endPoint.deregister(SelectionKey.OP_READ);
+          if (!endPoint.isClosed()) {
+            SimpleTaskScheduler.getInstance().schedule(new ScheduledRead(selectable), readDelay, TimeUnit.MILLISECONDS);
+          }
         }
       } else {
         ThreadContext.put("endpoint", endPoint.getName());

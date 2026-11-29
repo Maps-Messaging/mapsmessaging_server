@@ -155,6 +155,8 @@ public enum ServerLogMessages implements LogMessage {
   SELECTOR_NEW_TASK(LEVEL.DEBUG, SERVER_CATEGORY.NETWORK, "Creating new Selector task"),
   SELECTOR_CLOSE_TASK(LEVEL.DEBUG, SERVER_CATEGORY.NETWORK, "Closed Selector task"),
   SELECTOR_PUSH_WRITE(LEVEL.DEBUG, SERVER_CATEGORY.NETWORK, "Pushed {} for write, Depth:{}"),
+  SELECTOR_FRAGMENTATION_DELAY(LEVEL.INFO, SERVER_CATEGORY.NETWORK, "Fragmentation read delay endpoint={} session={} delayMs={} interests={}"),
+  SELECTOR_FRAGMENTATION_WRITE_MISMATCH(LEVEL.WARN, SERVER_CATEGORY.NETWORK, "Fragmentation write interest mismatch endpoint={} session={} expected={} actual={}; restoring selection state"),
   SELECTOR_REGISTERING(LEVEL.DEBUG, SERVER_CATEGORY.NETWORK, "Registering {}"),
   SELECTOR_REGISTER_RESULT(LEVEL.DEBUG, SERVER_CATEGORY.NETWORK, "Registered resulted in {}"),
   SELECTOR_REGISTER_CLOSED_TASK(LEVEL.DEBUG, SERVER_CATEGORY.NETWORK, "Registering on closed task {}"),
