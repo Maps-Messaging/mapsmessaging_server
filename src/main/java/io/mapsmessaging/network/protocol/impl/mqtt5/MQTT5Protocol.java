@@ -311,18 +311,8 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
     return inboundPublishes.getPendingQos1();
   }
 
-  public void logInboundPublicationDiagnostics() {
-    if (!closed && session != null) {
-      logger.log(ServerLogMessages.MQTT_INBOUND_PUBLISH_DIAGNOSTICS, getSessionId(), getVersion(), inboundPublishes.publicationDiagnostics());
-    }
-  }
-
   private void closeInboundPublishFlow() {
     inboundPublishes.close();
-    String diagnostics = inboundPublishes.getCloseDiagnostics();
-    if (diagnostics != null) {
-      logger.log(ServerLogMessages.MQTT_INBOUND_PUBLISH_CLOSE_DIAGNOSTICS, getSessionId(), getVersion(), diagnostics);
-    }
   }
 
   private void failInboundPublish(Throwable failure) {

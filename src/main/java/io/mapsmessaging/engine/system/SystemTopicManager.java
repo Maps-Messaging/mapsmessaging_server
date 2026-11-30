@@ -19,6 +19,7 @@
 
 package io.mapsmessaging.engine.system;
 
+import io.mapsmessaging.MessageDaemon;
 import io.mapsmessaging.dto.rest.system.Status;
 import io.mapsmessaging.dto.rest.system.SubSystemStatusDTO;
 import io.mapsmessaging.engine.destination.DestinationManager;
@@ -72,7 +73,6 @@ public class SystemTopicManager implements Runnable, ServiceManager, Agent {
 
   @Override
   public void run() {
-    logMqttPublicationDiagnostics();
     for (SystemTopic systemTopic : completeList) {
       if (systemTopic.hasUpdates()) {
         try {
@@ -81,21 +81,6 @@ public class SystemTopicManager implements Runnable, ServiceManager, Agent {
           logger.log(SYSTEM_TOPIC_MESSAGE_ERROR, systemTopic.getClass().getSimpleName(), e);
         }
       }
-    }
-  }
-
-  private void logMqttPublicationDiagnostics() {
-    try {
-      for (SessionImpl session : SessionManager.getInstance().getSessions()) {
-        ClientConnection connection = session.getClientConnection();
-        if (connection instanceof MQTTProtocol mqtt) {
-          mqtt.logInboundPublicationDiagnostics();
-        } else if (connection instanceof MQTT5Protocol mqtt5) {
-          mqtt5.logInboundPublicationDiagnostics();
-        }
-      }
-    } catch (RuntimeException failure) {
-      logger.log(ServerLogMessages.MQTT_INBOUND_PUBLISH_DIAGNOSTICS_FAILED, failure);
     }
   }
 
