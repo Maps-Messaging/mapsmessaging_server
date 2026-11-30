@@ -110,6 +110,36 @@ class MessageStateManagerImplTest {
   }
 
   @Test
+  void adjacentAllocationCommitAndExpiryPreserveEveryOtherIdentifier() {
+    MessageStateManagerImpl manager = createManager();
+    long boundary = Constants.BITSET_BLOCK_SIZE;
+    long[] ids = {8L, 9L, 10L, 11L, boundary - 1, boundary, boundary + 1};
+    for (long id : ids) manager.register(createMessage(id, 1));
+
+    manager.allocate(createMessage(9L, 1));
+    Assertions.assertTrue(manager.messagesInFlight.contains(9L));
+    Assertions.assertFalse(manager.messagesAtRest.contains(9L));
+    manager.allocate(createMessage(10L, 1));
+    Assertions.assertEquals(Set.of(9L, 10L), new HashSet<>(manager.messagesInFlight));
+    manager.commit(9L);
+    Assertions.assertEquals(Set.of(10L), new HashSet<>(manager.messagesInFlight));
+    Assertions.assertEquals(Set.of(8L, 11L, boundary - 1, boundary, boundary + 1), new HashSet<>(manager.getAllAtRest()));
+
+    manager.expired(8L);
+    Assertions.assertEquals(Set.of(10L), new HashSet<>(manager.messagesInFlight));
+    Assertions.assertEquals(Set.of(11L, boundary - 1, boundary, boundary + 1), new HashSet<>(manager.getAllAtRest()));
+
+    manager.allocate(createMessage(boundary - 1, 1));
+    manager.allocate(createMessage(boundary, 1));
+    manager.commit(boundary - 1);
+    Assertions.assertEquals(Set.of(10L, boundary), new HashSet<>(manager.messagesInFlight));
+    Assertions.assertEquals(Set.of(11L, boundary + 1), new HashSet<>(manager.getAllAtRest()));
+    manager.expired(boundary);
+    Assertions.assertEquals(Set.of(10L), new HashSet<>(manager.messagesInFlight));
+    Assertions.assertEquals(Set.of(11L, boundary + 1), new HashSet<>(manager.getAllAtRest()));
+  }
+
+  @Test
   void allocate_doesNotLeaveInFlight_whenNotAtRest() {
     MessageStateManagerImpl manager = createManager();
 
