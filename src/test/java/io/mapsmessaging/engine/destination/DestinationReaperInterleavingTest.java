@@ -124,6 +124,71 @@ class DestinationReaperInterleavingTest {
   }
 
   @Test
+  void supersededRetainedMessageSurvivesReaperQueuedBeforeRegistration() throws Exception {
+    Fixture fixture = new Fixture();
+    long completedId = 100L;
+    long previousRetainedId = 101L;
+    long newRetainedId = 102L;
+    Queue<Long> interested = new io.mapsmessaging.utilities.collections.NaturalOrderedLongQueue(
+        0, new io.mapsmessaging.utilities.collections.bitset.BitSetFactoryImpl(
+            io.mapsmessaging.engine.Constants.BITSET_BLOCK_SIZE));
+    when(fixture.subscriptionManager.getAll()).thenReturn(interested);
+    when(fixture.subscriptionManager.hasSubscriptions()).thenReturn(true);
+    when(fixture.subscriptionManager.register(any(io.mapsmessaging.api.message.Message.class))).thenAnswer(invocation -> {
+      io.mapsmessaging.api.message.Message message = invocation.getArgument(0);
+      interested.add(message.getIdentifier());
+      return 1;
+    });
+
+    AtomicLong currentRetained = new AtomicLong(-1L);
+    when(fixture.retainManager.current()).thenAnswer(invocation ->
+        currentRetained.get() == -1L ? null : currentRetained.get());
+    when(fixture.retainManager.replace(anyLong())).thenAnswer(invocation -> {
+      long previous = currentRetained.getAndSet(invocation.getArgument(0, Long.class));
+      return previous == -1L ? null : previous;
+    });
+
+    io.mapsmessaging.api.message.Message first = mock(io.mapsmessaging.api.message.Message.class);
+    when(first.isRetain()).thenReturn(true);
+    when(first.getIdentifier()).thenReturn(previousRetainedId);
+    when(first.getOpaqueData()).thenReturn(new byte[]{1});
+    io.mapsmessaging.api.message.Message second = mock(io.mapsmessaging.api.message.Message.class);
+    when(second.isRetain()).thenReturn(true);
+    when(second.getIdentifier()).thenReturn(newRetainedId);
+    when(second.getOpaqueData()).thenReturn(new byte[]{2});
+
+    // Hold the existing reaper ahead of both publication registrations.
+    fixture.destination.complete(completedId);
+    new io.mapsmessaging.engine.destination.tasks.NonDelayedStoreMessageTask(
+        fixture.destination, fixture.subscriptionManager, first).taskCall();
+    new io.mapsmessaging.engine.destination.tasks.NonDelayedStoreMessageTask(
+        fixture.destination, fixture.subscriptionManager, second).taskCall();
+
+    assertEquals(newRetainedId, fixture.destination.getRetainedIdentifier().longValue());
+    assertTrue(interested.isEmpty(), "Neither publication has registered interest yet");
+    assertEquals("EventReaper", fixture.queuedTasks.element().getClass().getSimpleName());
+
+    // Execute strictly FIFO, including any removal tasks appended by the reaper.
+    while (!fixture.queuedTasks.isEmpty()) {
+      fixture.queuedTasks.remove().call();
+    }
+
+    assertTrue(interested.contains(previousRetainedId), "A is still awaiting delivery");
+    verify(fixture.resource).remove(completedId);
+    verify(fixture.resource, never()).remove(previousRetainedId);
+    verify(fixture.resource, never()).remove(newRetainedId);
+
+    // Once the subscriber relinquishes interest, A must become removable.
+    interested.remove(previousRetainedId);
+    fixture.destination.complete(previousRetainedId);
+    while (!fixture.queuedTasks.isEmpty()) {
+      fixture.queuedTasks.remove().call();
+    }
+    verify(fixture.resource, times(1)).remove(previousRetainedId);
+    verify(fixture.resource, never()).remove(newRetainedId);
+  }
+
+  @Test
   void fallbackDoesNotDuplicateAlreadyQueuedWork() throws Exception {
     Fixture fixture = new Fixture();
     fixture.destination.complete(201);
