@@ -46,7 +46,7 @@ class SignedPriorityMessageStateCompatibilityTest {
     MessageStateManagerImpl manager = new MessageStateManagerImpl("retained-priority", UNIQUE_SESSION_ID, factory);
 
     manager.register(message(80L, Priority.TWO_BELOW_HIGHEST));
-    manager.registerRetainedReplay(90L);
+    manager.registerRetainedReplay(90L, Priority.ONE_BELOW_HIGHEST.getValue());
     manager.register(message(100L, Priority.HIGHEST));
 
     Assertions.assertEquals(Long.valueOf(100L), manager.messagesAtRest.poll());
@@ -123,7 +123,7 @@ class SignedPriorityMessageStateCompatibilityTest {
       Assertions.assertTrue(manager.hasMessage(legacyReplayId));
       Assertions.assertTrue(manager.isRetainedReplay(legacyReplayId), "Existing replay marker must survive rollout");
 
-      manager.registerRetainedReplay(452L);
+      manager.registerRetainedReplay(452L, Priority.ONE_BELOW_HIGHEST.getValue());
       Assertions.assertTrue(UniqueIdHelper.compute(UNIQUE_SESSION_ID, Priority.ONE_BELOW_HIGHEST.getValue()) < 0);
       Assertions.assertEquals(Long.valueOf(452L), manager.nextMessageId(), "New priority-9 replay precedes old priority-7 replay");
       Assertions.assertEquals(Long.valueOf(452L), manager.messagesAtRest.poll());

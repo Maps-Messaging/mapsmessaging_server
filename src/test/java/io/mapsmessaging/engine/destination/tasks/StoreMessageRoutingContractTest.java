@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -69,15 +70,17 @@ class StoreMessageRoutingContractTest {
   }
 
   @Test
-  void replacingRetainedMessageSchedulesRemovalOfPreviousIdentifier() throws Exception {
+  void replacingRetainedMessageReleasesPreviousIdentifierAfterStorage() throws Exception {
     Fixture fixture = fixture();
     Message message = new MessageBuilder().setId(4L).setRetain(true).build();
-    when(fixture.destination.getRetainedIdentifier()).thenReturn(3L);
+    when(fixture.destination.getRetainedIdentifier()).thenReturn(3L, 4L);
 
     new NonDelayedStoreMessageTask(fixture.destination, fixture.subscriptions, message).taskCall();
 
-    verify(fixture.destination).submit(any(RemoveMessageTask.class), eq(DestinationImpl.DELETE_PRIORITY));
-    verify(fixture.destination).addMessage(message);
+    org.mockito.InOrder order = inOrder(fixture.destination);
+    order.verify(fixture.destination).addMessage(message);
+    order.verify(fixture.destination).releaseRetainedMessage(3L);
+    verify(fixture.destination, never()).submit(any(RemoveMessageTask.class), eq(DestinationImpl.DELETE_PRIORITY));
   }
 
   private static Fixture fixture() {
