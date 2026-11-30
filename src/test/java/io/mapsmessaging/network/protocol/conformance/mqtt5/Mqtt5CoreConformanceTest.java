@@ -100,20 +100,46 @@ class Mqtt5CoreConformanceTest extends BaseTestConfig {
 
   @Test
   @ProtocolRequirement(specification = "MQTT-5.0", value = "Section 4.3.2 QoS 1", source = ProtocolRequirement.MQTT_5_SOURCE)
-  void qos1PublishReturnsMatchingPubAck() throws Exception {
+  void qos1PublishWithoutSubscribersReturnsNoMatchingSubscribersPubAck() throws Exception {
     int packetId = 161;
-    try (MqttWireClient client = connected()) {
-      client.send(MqttWireClient.publishQos1_5(
-          packetId,
-          "/conformance/mqtt5/qos1",
-          "payload".getBytes(StandardCharsets.UTF_8)));
+    String topic = "/conformance/mqtt5/qos1/" + UUID.randomUUID();
+    try (MqttWireClient publisher = connected()) {
+      publisher.send(MqttWireClient.publishQos1_5(
+          packetId, topic, "payload".getBytes(StandardCharsets.UTF_8)));
 
-      WirePacket pubAck = client.readPacket();
+      WirePacket pubAck = publisher.readPacket();
       assertEquals(4, pubAck.type(), pubAck::toString);
+      assertTrue(pubAck.body().length >= 3, "No matching subscribers requires an explicit reason code");
       assertEquals(packetId, MqttWireClient.unsignedShort(pubAck.body(), 0));
-      if (pubAck.body().length >= 3) {
-        assertEquals(0, pubAck.body()[2] & 0xff, "PUBACK reason code must be Success when present");
-      }
+      assertEquals(0x10, pubAck.body()[2] & 0xff, "PUBACK must report No matching subscribers");
+    }
+  }
+
+  @Test
+  @ProtocolRequirement(specification = "MQTT-5.0", value = "Section 4.3.2 QoS 1", source = ProtocolRequirement.MQTT_5_SOURCE)
+  void qos1PublishWithSubscriberReturnsSuccessfulPubAck() throws Exception {
+    int packetId = 161;
+    int subscribeId = 162;
+    String topic = "/conformance/mqtt5/qos1/" + UUID.randomUUID();
+    try (MqttWireClient subscriber = connected(); MqttWireClient publisher = connected()) {
+      subscriber.send(MqttWireClient.subscribe5(subscribeId, topic, 0));
+      WirePacket subAck = subscriber.readPacket();
+      assertEquals(9, subAck.type(), subAck::toString);
+      assertTrue(subAck.body().length >= 4, subAck::toString);
+      assertEquals(subscribeId, MqttWireClient.unsignedShort(subAck.body(), 0));
+      assertEquals(0, subAck.body()[2] & 0xff, "Core conformance request expects no SUBACK properties");
+      assertEquals(0, subAck.body()[3] & 0xff, "SUBACK must grant QoS 0");
+
+      publisher.send(MqttWireClient.publishQos1_5(
+          packetId, topic, "payload".getBytes(StandardCharsets.UTF_8)));
+
+      WirePacket pubAck = publisher.readPacket();
+      assertEquals(4, pubAck.type(), pubAck::toString);
+      assertTrue(pubAck.body().length >= 2, pubAck::toString);
+      assertEquals(packetId, MqttWireClient.unsignedShort(pubAck.body(), 0));
+      int reason = pubAck.body().length == 2 ? 0x00 : pubAck.body()[2] & 0xff;
+      assertEquals(0x00, reason, "PUBACK must report Success");
+      assertEquals(3, subscriber.readPacket().type(), "Subscriber must receive the publication");
     }
   }
 
