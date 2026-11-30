@@ -28,14 +28,11 @@ import java.io.IOException;
 public abstract class StoreMessageTask extends EngineTask {
 
   protected void storeMessage(DestinationImpl destination, Message message) throws IOException {
-    if(message.isRetain()){
-      Long previous = destination.getRetainedIdentifier();
-      if (previous != null) {
-        RemoveMessageTask remove = new RemoveMessageTask(destination, previous);
-        destination.submit(remove, DestinationImpl.DELETE_PRIORITY);
-      }
-    }
+    Long previous = message.isRetain() ? destination.getRetainedIdentifier() : null;
     destination.addMessage(message);
+    if (previous != null && !previous.equals(destination.getRetainedIdentifier())) {
+      destination.releaseRetainedMessage(previous);
+    }
   }
 
 }

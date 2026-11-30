@@ -91,6 +91,10 @@ public abstract class Subscription implements Runnable, SubscribedEventManager, 
     return completion;
   }
 
+  public int registerRetainedReplay(Message message) {
+    return register(message.getIdentifier());
+  }
+
   public abstract void delete() throws IOException;
 
   public void addContext(SubscriptionContext context) {

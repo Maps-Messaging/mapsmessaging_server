@@ -665,6 +665,12 @@ public class DestinationImpl implements BaseDestination {
    *
    * @param messageId that the delivery is complete
    */
+  /** Release retained ownership through the subscription-domain interest reaper. */
+  public void releaseRetainedMessage(long messageId) {
+    completionQueue.add(messageId);
+    requestReaper();
+  }
+
   public void complete(long messageId) {
     QueueCleanupTrace.record(fullyQualifiedNamespace, "COMPLETE", messageId, "retained", retainManager.current());
     Long retainedId = retainManager.current();

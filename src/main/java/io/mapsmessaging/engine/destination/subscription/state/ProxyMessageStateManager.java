@@ -78,6 +78,11 @@ public class ProxyMessageStateManager implements MessageStateManager {
   }
 
   @Override
+  public void registerRetainedReplay(long messageId, int priority) {
+    actualStateManager.registerRetainedReplay(messageId, priority);
+  }
+
+  @Override
   public boolean isRetainedReplay(long messageId) {
     return actualStateManager.isRetainedReplay(messageId);
   }

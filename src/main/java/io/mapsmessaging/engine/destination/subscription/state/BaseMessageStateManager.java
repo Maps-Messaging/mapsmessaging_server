@@ -112,7 +112,12 @@ public abstract class BaseMessageStateManager implements MessageStateManager {
 
   @Override
   public synchronized void register(long messageId) {
-    messagesAtRest.add(messageId, Priority.ONE_BELOW_HIGHEST.getValue());
+    registerRetainedReplay(messageId, Priority.NORMAL.getValue());
+  }
+
+  @Override
+  public synchronized void registerRetainedReplay(long messageId, int priority) {
+    messagesAtRest.add(messageId, priority);
     retainedReplays.add(messageId);
     logger.log(ServerLogMessages.MESSAGE_STATE_MANAGER_REGISTER, name, messageId);
   }

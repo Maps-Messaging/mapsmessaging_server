@@ -41,8 +41,8 @@ public class LimitedMessageStateManager extends MessageStateManagerImpl {
   }
 
   @Override
-  public synchronized void register(long messageId) {
-    super.register(messageId);
+  public synchronized void registerRetainedReplay(long messageId, int priority) {
+    super.registerRetainedReplay(messageId, priority);
     trimAtRest();
   }
 

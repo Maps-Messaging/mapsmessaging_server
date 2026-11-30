@@ -376,11 +376,14 @@ public class SubscriptionController implements DestinationManagerListener {
     }
   }
 
-  private void queueRetainedMessage(DestinationImpl destinationImpl, Subscription subscription) {
+  private void queueRetainedMessage(DestinationImpl destinationImpl, Subscription subscription) throws IOException {
     if (subscription.getContext() != null && !subscription.getContext().getRetainHandler().equals(RetainHandler.DO_NOT_SEND)) {
       Long retainedId = destinationImpl.getRetainedIdentifier();
-      if (retainedId != null) {
-        subscription.register(retainedId);
+      if (retainedId != null && !subscription.isHibernating()) {
+        io.mapsmessaging.api.message.Message message = destinationImpl.getMessage(retainedId);
+        if (message != null) {
+          subscription.registerRetainedReplay(message);
+        }
       }
     }
   }

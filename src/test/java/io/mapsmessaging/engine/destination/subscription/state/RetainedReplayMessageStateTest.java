@@ -53,6 +53,29 @@ class RetainedReplayMessageStateTest {
   }
 
   @Test
+  void retainedReplayUsesOriginalPriorityAndDoesNotOvertakeEarlierEvents() {
+    MessageStateManagerImpl manager = createManager();
+    Message earlier = createMessage(100L);
+    Message retained = createMessage(200L);
+    manager.register(earlier);
+    manager.registerRetainedReplay(retained.getIdentifier(), retained.getPriority().getValue());
+    Assertions.assertEquals(100L, manager.nextMessageId().longValue());
+    manager.allocate(earlier);
+    manager.commit(100L);
+    Assertions.assertEquals(200L, manager.nextMessageId().longValue());
+    Assertions.assertTrue(manager.isRetainedReplay(200L));
+  }
+
+  @Test
+  void retainedReplayUsesExplicitPriority() {
+    MessageStateManagerImpl manager = createManager();
+    manager.register(createMessage(100L));
+    manager.registerRetainedReplay(200L, 0);
+    manager.registerRetainedReplay(300L, 7);
+    Assertions.assertEquals(300L, manager.nextMessageId().longValue());
+  }
+
+  @Test
   void expiredRetainedReplayClearsMarker() {
     MessageStateManagerImpl manager = createManager();
     Message message = createMessage(200L);
