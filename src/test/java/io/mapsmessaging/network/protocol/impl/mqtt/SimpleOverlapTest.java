@@ -94,62 +94,62 @@ class SimpleOverlapTest extends MQTTBaseTest {
     //
     // Create 3 topics
     client.subscribe("overlap/topic1", QoS);
-    publish(client, topics, (byte)0);
+    publish(client, topics, (byte)1);
     Assertions.assertTrue(waitFor(counter, 1));
 
     client.subscribe("overlap/topic2", QoS);
-    publish(client, topics, (byte)0);
+    publish(client, topics, (byte)1);
     Assertions.assertTrue(waitFor(counter, 2));
 
     client.subscribe("overlap/topic3", QoS);
-    publish(client, topics, (byte)0);
+    publish(client, topics, (byte)1);
     Assertions.assertTrue(waitFor(counter, 3));
 
     //
     // Create the wildcard subscription
     client.subscribe("overlap/#", QoS);
-    publish(client, topics, (byte)0);
+    publish(client, topics, (byte)1);
     Assertions.assertTrue(waitFor(counter, 3));
 
     //
     // Unsubscribe from 2
     client.unsubscribe("overlap/topic2");
-    publish(client, topics, (byte)0);
+    publish(client, topics, (byte)1);
     Assertions.assertTrue(waitFor(counter, 3));
 
     client.unsubscribe("overlap/topic3");
-    publish(client, topics, (byte)0);
+    publish(client, topics, (byte)1);
     Assertions.assertTrue(waitFor(counter, 3));
 
 
     //
     // Unsubscribe from the first topic
     client.unsubscribe("overlap/topic1");
-    publish(client, topics, (byte)0);
+    publish(client, topics, (byte)1);
     Assertions.assertTrue(waitFor(counter, 3));
 
     //
     // Unsubscribe from the wildcard
     client.unsubscribe("overlap/#");
-    publish(client, topics, (byte)0);
+    publish(client, topics, (byte)1);
     Assertions.assertTrue(waitFor(counter, 0));
 
     //
     // Now subscribe to the wildcard
     client.subscribe("overlap/#", QoS);
-    publish(client, topics, (byte)0);
+    publish(client, topics, (byte)1);
     Assertions.assertTrue(waitFor(counter, 3));
 
     client.subscribe("overlap/topic1", QoS);
-    publish(client, topics, (byte)0);
+    publish(client, topics, (byte)1);
     Assertions.assertTrue(waitFor(counter, 3));
 
     client.unsubscribe("overlap/#");
-    publish(client, topics, (byte)0);
+    publish(client, topics, (byte)1);
     Assertions.assertTrue(waitFor(counter, 1));
 
     client.unsubscribe("overlap/topic1");
-    publish(client, topics, (byte)0);
+    publish(client, topics, (byte)1);
     Assertions.assertTrue(waitFor(counter, 0));
     client.disconnect();
     client.close();
