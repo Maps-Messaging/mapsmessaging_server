@@ -667,8 +667,11 @@ public class DestinationImpl implements BaseDestination {
    */
   /** Release retained ownership through the subscription-domain interest reaper. */
   public void releaseRetainedMessage(long messageId) {
-    completionQueue.add(messageId);
-    requestReaper();
+    subscriptionTaskQueue.submit(() -> {
+      completionQueue.add(messageId);
+      requestReaper();
+      return new io.mapsmessaging.engine.tasks.VoidResponse();
+    });
   }
 
   public void complete(long messageId) {
