@@ -1064,12 +1064,8 @@ public class DestinationImpl implements BaseDestination {
 
   private final class EventReaper extends EngineTask {
 
-    // DEBUG: temporary reaper performance instrumentation; remove after endurance investigation.
-    private final long debugSubmittedNanos = System.nanoTime();
-
     @Override
     public Response taskCall() {
-      long debugStarted = System.nanoTime();
       synchronized (reaperLock) {
         reaperQueued = false;
         if (closed || reaperRetries.blocksFreshWork()) {
@@ -1078,70 +1074,36 @@ public class DestinationImpl implements BaseDestination {
         reaperRunning = true;
       }
       Queue<Long> completed = new ArrayDeque<>();
-      // DEBUG: timings are elapsed wall-clock time, not CPU time.
-      long collectNanos = 0;
-      long interestNanos = 0;
-      long filterNanos = 0;
-      long submitNanos = 0;
-      int candidates = 0;
-      int interestedCount = 0;
-      int removable = 0;
-      boolean failed = false;
       try {
-        try {
-          long phase = System.nanoTime();
-          synchronized (reaperLock) {
-            completed = completionQueue.getAndClear();
-            reaperRetries.drainReadyInto(completed);
+        synchronized (reaperLock) {
+          completed = completionQueue.getAndClear();
+          reaperRetries.drainReadyInto(completed);
+        }
+        if (!completed.isEmpty()) {
+          Queue<Long> interested = subscriptionManager.getAll();
+          if (QueueCleanupTrace.isEnabled(fullyQualifiedNamespace)) {
+            QueueCleanupTrace.record(fullyQualifiedNamespace, "REAPER-INTEREST", -1, "candidates", completed.toString(), "interested", interested.toString());
           }
-          collectNanos = System.nanoTime() - phase;
+          completed.removeAll(interested);
+          if (QueueCleanupTrace.isEnabled(fullyQualifiedNamespace)) {
+            QueueCleanupTrace.record(fullyQualifiedNamespace, "REAPER-REMOVE", -1, completed.toString());
+          }
           if (!completed.isEmpty()) {
-            candidates = completed.size();
-            phase = System.nanoTime();
-            Queue<Long> interested = subscriptionManager.getAll();
-            interestNanos = System.nanoTime() - phase;
-            interestedCount = interested.size();
-            if (QueueCleanupTrace.isEnabled(fullyQualifiedNamespace)) {
-              QueueCleanupTrace.record(fullyQualifiedNamespace, "REAPER-INTEREST", -1, "candidates", completed.toString(), "interested", interested.toString());
-            }
-            phase = System.nanoTime();
-            completed.removeAll(interested);
-            filterNanos = System.nanoTime() - phase;
-            removable = completed.size();
-            if (QueueCleanupTrace.isEnabled(fullyQualifiedNamespace)) {
-              QueueCleanupTrace.record(fullyQualifiedNamespace, "REAPER-REMOVE", -1, completed.toString());
-            }
-            if (!completed.isEmpty()) {
-              // Same serial task scheduler, so removal cannot overtake reaper processing.
-              phase = System.nanoTime();
-              subscriptionTaskQueue.submit(new BulkRemoveMessageTask(DestinationImpl.this, completed));
-              submitNanos = System.nanoTime() - phase;
-            }
+            // Same serial task scheduler, so removal cannot overtake reaper processing.
+            subscriptionTaskQueue.submit(new BulkRemoveMessageTask(DestinationImpl.this, completed));
           }
-        } catch (RuntimeException processingFailure) {
-          failed = true;
-          deferCompletedMessages(completed, true);
-          logger.log(ServerLogMessages.DESTINATION_REAPER_FAILED, processingFailure, fullyQualifiedNamespace, "interest lookup/removal submission");
-          try {
-            finishReaper();
-          } catch (RuntimeException schedulingFailure) {
-            processingFailure.addSuppressed(schedulingFailure);
-          }
-          throw processingFailure;
         }
-        finishReaper();
-      } finally {
-        // DEBUG: report slow processing even if the reaper fails; do not enumerate IDs for logging.
-        long totalNanos = System.nanoTime() - debugStarted;
-        long waitNanos = debugStarted - debugSubmittedNanos;
-        if (totalNanos >= TimeUnit.MILLISECONDS.toNanos(10) || waitNanos >= TimeUnit.MILLISECONDS.toNanos(10)) {
-          logger.log(ServerLogMessages.DESTINATION_REAPER_TIMING, fullyQualifiedNamespace,
-              TimeUnit.NANOSECONDS.toMicros(waitNanos), TimeUnit.NANOSECONDS.toMicros(collectNanos),
-              TimeUnit.NANOSECONDS.toMicros(interestNanos), TimeUnit.NANOSECONDS.toMicros(filterNanos),
-              TimeUnit.NANOSECONDS.toMicros(submitNanos), TimeUnit.NANOSECONDS.toMicros(totalNanos),
-              candidates, interestedCount, removable, failed);
+      } catch (RuntimeException processingFailure) {
+        deferCompletedMessages(completed, true);
+        logger.log(ServerLogMessages.DESTINATION_REAPER_FAILED, processingFailure, fullyQualifiedNamespace, "interest lookup/removal submission");
+        try {
+          finishReaper();
+        } catch (RuntimeException schedulingFailure) {
+          processingFailure.addSuppressed(schedulingFailure);
         }
+        throw processingFailure;
       }
+      finishReaper();
       return new io.mapsmessaging.engine.tasks.VoidResponse();
     }
   }

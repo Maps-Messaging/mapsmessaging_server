@@ -702,11 +702,6 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
   public ProtocolInformationDTO getInformation() {
     MqttV5ProtocolInformation information = new MqttV5ProtocolInformation();
     updateInformation(information);
-    information.setOutstandingPublishes(inboundPublishes.getOutstanding());
-    information.setPendingQos1(inboundPublishes.getPendingQos1());
-    information.setQueuedAcknowledgements(inboundPublishes.getQueuedAcknowledgements());
-    information.setOldestPendingAckMillis(inboundPublishes.getOldestPendingAckMillis());
-    information.setPublishReadPaused(inboundPublishes.isReadPaused());
     Session currentSession = session;
     if (currentSession != null) {
       information.setSessionInfo(currentSession.getSessionInformation());

@@ -29,11 +29,6 @@ import lombok.EqualsAndHashCode;
 public class MqttProtocolInformation extends ProtocolInformationDTO {
 
   private SessionInformationDTO sessionInfo;
-  private int outstandingPublishes;
-  private int pendingQos1;
-  private int queuedAcknowledgements;
-  private long oldestPendingAckMillis;
-  private boolean publishReadPaused;
 
   public MqttProtocolInformation() {
     type = "mqtt";

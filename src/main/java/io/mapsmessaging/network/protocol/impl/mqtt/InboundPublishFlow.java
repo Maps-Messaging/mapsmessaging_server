@@ -49,7 +49,6 @@ public final class InboundPublishFlow {
 
   private static final class PendingAck {
     private final Acknowledgement acknowledgement;
-    private final long submittedNanos = System.nanoTime();
     private final CompletableFuture<Integer> completion = new CompletableFuture<>();
     private final AtomicBoolean receiveCreditReleased = new AtomicBoolean();
 
@@ -70,7 +69,6 @@ public final class InboundPublishFlow {
   private final Consumer<Runnable> resumeReads;
   private final Consumer<Throwable> failureHandler;
   private volatile long lastResumeTime;
-  private volatile String closeDiagnostics;
 
   public InboundPublishFlow(Consumer<Runnable> executeOnSelector, ReadSuspension suspendReads,
       Consumer<Runnable> resumeReads, Consumer<Throwable> failureHandler) {
@@ -89,28 +87,8 @@ public final class InboundPublishFlow {
     return pendingQos1.get();
   }
 
-  /** Age of the oldest acknowledgement still awaiting dispatch, including engine processing. */
-  public long getOldestPendingAckMillis() {
-    PendingAck head = acknowledgements.peek();
-    return head == null ? 0L : java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(Math.max(0L, System.nanoTime() - head.submittedNanos));
-  }
-
-  public int getQueuedAcknowledgements() {
-    return acknowledgements.size();
-  }
-
   public boolean isReadPaused() {
     return paused.get() || closed.get();
-  }
-
-  public String publicationDiagnostics() {
-    return "outstanding=" + getOutstanding() + ", pendingQos1=" + getPendingQos1()
-        + ", queuedAcknowledgements=" + getQueuedAcknowledgements() + ", oldestPendingAckMillis=" + getOldestPendingAckMillis()
-        + ", publishReadPaused=" + paused.get();
-  }
-
-  public String getCloseDiagnostics() {
-    return closeDiagnostics;
   }
 
   public long getLastResumeTime() {
@@ -255,9 +233,6 @@ public final class InboundPublishFlow {
 
   private boolean closeFlow() {
     if (!closed.compareAndSet(false, true)) return false;
-    if (getOutstanding() != 0 || getPendingQos1() != 0) {
-      closeDiagnostics = publicationDiagnostics();
-    }
     PendingAck pending;
     while ((pending = acknowledgements.poll()) != null) {
       releaseReceiveCredit(pending);
