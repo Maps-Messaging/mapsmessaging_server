@@ -22,7 +22,6 @@ package io.mapsmessaging.engine.destination.subscription.modes;
 
 import io.mapsmessaging.api.SubscribedEventManager;
 import io.mapsmessaging.api.features.DestinationMode;
-import io.mapsmessaging.api.features.RetainHandler;
 import io.mapsmessaging.dto.rest.session.SubscriptionStateDTO;
 import io.mapsmessaging.engine.destination.DestinationImpl;
 import io.mapsmessaging.engine.destination.subscription.Subscription;
@@ -94,9 +93,6 @@ public abstract class SubscriptionModeManager {
     for (Subscription subscription : allSubscriptions()) {
       if (subscription.getContext() != null && subscription.getContext().getFilter().equals(destination.getFullyQualifiedNamespace())) {
         subscription.wakeUp(sessionImpl);
-        if (subscription instanceof DestinationSubscription destinationSubscription && subscription.getContext() != null && subscription.getContext().getRetainHandler().equals(RetainHandler.SEND_IF_NEW)) {
-          queueRetainedMessage((destinationSubscription).getDestinationImpl(), subscription);
-        }
       }
     }
     return null;
@@ -105,9 +101,6 @@ public abstract class SubscriptionModeManager {
   public void wakeAll(SessionImpl sessionImpl) {
     for (Subscription subscription : allSubscriptions()) {
       subscription.wakeUp(sessionImpl);
-      if (subscription instanceof DestinationSubscription matchedDestinationSubscription && subscription.getContext() != null && subscription.getContext().getRetainHandler().equals(RetainHandler.SEND_IF_NEW)) {
-        queueRetainedMessage((matchedDestinationSubscription).getDestinationImpl(), subscription);
-      }
     }
   }
 
@@ -409,15 +402,6 @@ public abstract class SubscriptionModeManager {
         if (destinationImpl.submit(task).isCancelled()) {
           counter.decrementAndGet();
         }
-      }
-    }
-  }
-
-  private void queueRetainedMessage(DestinationImpl destinationImpl, Subscription subscription) {
-    if (subscription.getContext() != null && !subscription.getContext().getRetainHandler().equals(RetainHandler.DO_NOT_SEND)) {
-      Long retainedId = destinationImpl.getRetainedIdentifier();
-      if (retainedId != null) {
-        subscription.register(retainedId);
       }
     }
   }

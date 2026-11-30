@@ -527,7 +527,7 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
       packetId = packetIdManager.nextPacketIdentifier(messageEvent.getSubscription(), msg.getIdentifier(), qos.getLevel());
     }
     String topicName = parsedMessage.getDestinationName();
-    Publish publish = new Publish(msg.isRetain(), parsedMessage.getMessage().getOpaqueData(), qos, packetId, topicName,
+    Publish publish = new Publish(messageEvent.getSubscription().isRetainedReplay(msg.getIdentifier()), parsedMessage.getMessage().getOpaqueData(), qos, packetId, topicName,
         qos.isSendPacketId() && packetIdManager.isExistingPacketId(packetId));
     publish.setCallback(messageEvent.getCompletionTask());
     writeFrame(publish);

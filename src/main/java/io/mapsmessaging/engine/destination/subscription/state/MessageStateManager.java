@@ -44,6 +44,10 @@ public interface MessageStateManager {
     register(messageId);
   }
 
+  default void registerRetainedReplay(long messageId, int priority) {
+    registerRetainedReplay(messageId);
+  }
+
   default boolean isRetainedReplay(long messageId) {
     return false;
   }

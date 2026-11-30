@@ -498,6 +498,17 @@ public class DestinationSubscription extends Subscription {
   }
 
   @Override
+  public int registerRetainedReplay(Message message) {
+    ThreadLocalContext.checkDomain(DestinationImpl.SUBSCRIPTION_TASK_KEY);
+    if (!hibernating) {
+      messageStateManager.registerRetainedReplay(message.getIdentifier(), message.getPriority().getValue());
+      schedule();
+      return 1;
+    }
+    return 0;
+  }
+
+  @Override
   public int register(long messageId) {
     ThreadLocalContext.checkDomain(DestinationImpl.SUBSCRIPTION_TASK_KEY);
     if (!hibernating) {
