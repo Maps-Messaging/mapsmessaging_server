@@ -23,17 +23,9 @@ import java.util.Objects;
  * Mapping presence means allocation already occurred, not proof of a socket write.
  */
 public final class PacketIdStore implements AutoCloseable {
-  public enum Durability {
-    SYNC,
-    BATCHED
-  }
-  public record Delivery(String topic, long messageId) {
-  }
-  public record Allocation(int packetId, boolean existing) {
-  }
 
-  private final Map<Delivery, Integer> byDelivery = new HashMap<>();
-  private final Map<Integer, Delivery> byPacket = new HashMap<>();
+  private final Map<PacketIdDelivery, Integer> byDelivery = new HashMap<>();
+  private final Map<Integer, PacketIdDelivery> byPacket = new HashMap<>();
   private final Map<Integer, Integer> stages = new HashMap<>();
   private final Map<Integer, Integer> qosLevels = new HashMap<>();
   private final Set<Integer> reserved = new HashSet<>();
@@ -59,7 +51,7 @@ public final class PacketIdStore implements AutoCloseable {
    * protocol actions that rely on crash durability; close also flushes.
    */
   @SuppressWarnings("java:S2095") // Successful return transfers journal ownership to PacketIdStore; recovery failures close it.
-  public static PacketIdStore open(Path file, int maximum, Durability durability) throws IOException {
+  public static PacketIdStore open(Path file, int maximum, PacketIdDurability durability) throws IOException {
     if (maximum < 1 || maximum > 0xffff) {
       throw new IllegalArgumentException("Packet identifier capacity must be 1..65535");
     }
@@ -78,12 +70,12 @@ public final class PacketIdStore implements AutoCloseable {
     }
   }
 
-  public synchronized Allocation allocate(String topic, long messageId) throws IOException {
+  public synchronized PacketIdAllocation allocate(String topic, long messageId) throws IOException {
     ensureOpen();
-    Delivery delivery = key(topic, messageId);
+    PacketIdDelivery delivery = key(topic, messageId);
     Integer existing = byDelivery.get(delivery);
     if (existing != null) {
-      return new Allocation(existing, true);
+      return new PacketIdAllocation(existing, true);
     }
     validateTopic(topic);
     int candidate = nextAvailableId();
@@ -91,7 +83,7 @@ public final class PacketIdStore implements AutoCloseable {
     byPacket.put(candidate, delivery);
     byDelivery.put(delivery, candidate);
     cursor = candidate;
-    return new Allocation(candidate, false);
+    return new PacketIdAllocation(candidate, false);
   }
 
   /** Reserves an identifier for connection-scoped control traffic without persistence. */
@@ -174,7 +166,7 @@ public final class PacketIdStore implements AutoCloseable {
     return byDelivery.get(key(topic, messageId));
   }
 
-  public synchronized Delivery getDelivery(int packetId) throws IOException {
+  public synchronized PacketIdDelivery getDelivery(int packetId) throws IOException {
     ensureOpen();
     validateId(packetId);
     return byPacket.get(packetId);
@@ -183,7 +175,7 @@ public final class PacketIdStore implements AutoCloseable {
   public synchronized boolean clear(int packetId) throws IOException {
     ensureOpen();
     validateId(packetId);
-    Delivery delivery = byPacket.get(packetId);
+    PacketIdDelivery delivery = byPacket.get(packetId);
     if (delivery == null) {
       return false;
     }
@@ -215,7 +207,7 @@ public final class PacketIdStore implements AutoCloseable {
     ensureOpen();
     key(topic, 0);
     List<Integer> packetIds = new ArrayList<>();
-    for (Map.Entry<Integer, Delivery> entry : byPacket.entrySet()) {
+    for (Map.Entry<Integer, PacketIdDelivery> entry : byPacket.entrySet()) {
       if (entry.getValue().topic().equals(topic)) {
         packetIds.add(entry.getKey());
       }
@@ -227,7 +219,7 @@ public final class PacketIdStore implements AutoCloseable {
   }
 
   /** Stable snapshot for reconnect recovery; callers cannot mutate the indexes. */
-  public synchronized Map<Integer, Delivery> outstanding() throws IOException {
+  public synchronized Map<Integer, PacketIdDelivery> outstanding() throws IOException {
     ensureOpen();
     return Map.copyOf(byPacket);
   }
@@ -280,12 +272,12 @@ public final class PacketIdStore implements AutoCloseable {
     return candidate;
   }
 
-  private Delivery key(String topic, long messageId) {
+  private PacketIdDelivery key(String topic, long messageId) {
     Objects.requireNonNull(topic, "topic");
     if (topic.isEmpty()) {
       throw new IllegalArgumentException("Topic must not be empty");
     }
-    return new Delivery(topic, messageId);
+    return new PacketIdDelivery(topic, messageId);
   }
 
   private void validateTopic(String topic) {

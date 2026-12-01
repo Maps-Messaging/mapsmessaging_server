@@ -4,6 +4,9 @@
  */
 package io.mapsmessaging.network.protocol.impl.mqtt;
 
+import io.mapsmessaging.storage.delivery.PacketIdDelivery;
+import io.mapsmessaging.storage.delivery.PacketIdDurability;
+
 import io.mapsmessaging.api.MessageEvent;
 import io.mapsmessaging.api.Session;
 import io.mapsmessaging.api.SubscribedEventManager;
@@ -76,7 +79,7 @@ class MqttSessionDeliveryRecoveryTest {
   void restartRetransmitsSameIdentifierWithDupAndAckDurablyRemovesIt(boolean mqtt5) throws Exception {
     Path path = tempDir.resolve("qos1.packet-ids");
     int packetId;
-    try (PacketIdStore store = PacketIdStore.open(path, 65535, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(path, 65535, PacketIdDurability.BATCHED)) {
       Fixture first = fixture(mqtt5, store);
       first.protocol.sendMessage(event(subscription(QualityOfService.AT_LEAST_ONCE), 71));
       ServerPacket publish = first.frames.getFirst();
@@ -85,7 +88,7 @@ class MqttSessionDeliveryRecoveryTest {
       first.manager.close();
       assertEquals(packetId, store.getPacketId("sensor", 71));
     }
-    try (PacketIdStore store = PacketIdStore.open(path, 65535, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(path, 65535, PacketIdDurability.BATCHED)) {
       Fixture next = fixture(mqtt5, store);
       SubscribedEventManager subscription = subscription(QualityOfService.AT_LEAST_ONCE);
       next.protocol.sendMessage(event(subscription, 71));
@@ -101,7 +104,7 @@ class MqttSessionDeliveryRecoveryTest {
       verify(subscription).ackReceived(71);
       assertEquals(0, store.size());
     }
-    try (PacketIdStore store = PacketIdStore.open(path, 65535, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(path, 65535, PacketIdDurability.BATCHED)) {
       assertEquals(0, store.size());
     }
   }
@@ -111,14 +114,14 @@ class MqttSessionDeliveryRecoveryTest {
   void pubrecPersistsStageBeforeEngineAckAndRestartRecoversPubrelWithoutPublish(boolean mqtt5) throws Exception {
     Path path = tempDir.resolve("qos2.packet-ids");
     int packetId;
-    try (PacketIdStore store = PacketIdStore.open(path, 65535, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(path, 65535, PacketIdDurability.BATCHED)) {
       Fixture first = fixture(mqtt5, store);
       SubscribedEventManager subscription = subscription(QualityOfService.EXACTLY_ONCE);
       first.protocol.sendMessage(event(subscription, 91));
       packetId = identifier(first.frames.getFirst());
       int acceptedId = packetId;
       doAnswer(invocation -> { assertEquals(1, store.getStage(acceptedId)); return null; }).when(subscription).ackReceived(91);
-      when(first.session.ackRecoveredDelivery(new PacketIdStore.Delivery("sensor", 91))).thenAnswer(invocation -> {
+      when(first.session.ackRecoveredDelivery(new PacketIdDelivery("sensor", 91))).thenAnswer(invocation -> {
         subscription.ackReceived(91);
         return java.util.concurrent.CompletableFuture.completedFuture(null);
       });
@@ -132,7 +135,7 @@ class MqttSessionDeliveryRecoveryTest {
       verify(subscription, times(1)).ackReceived(91);
       first.manager.close();
     }
-    try (PacketIdStore store = PacketIdStore.open(path, 65535, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(path, 65535, PacketIdDurability.BATCHED)) {
       Fixture next = fixture(mqtt5, store);
       if (mqtt5) ((MQTT5Protocol) next.protocol).recoverOutgoingDeliveries();
       else ((MQTTProtocol) next.protocol).recoverOutgoingDeliveries();
@@ -180,7 +183,7 @@ class MqttSessionDeliveryRecoveryTest {
 
   @Test
   void mqtt5RejectedPubrecCompletesDeliveryWithoutPubrel() throws Exception {
-    try (PacketIdStore store = PacketIdStore.open(tempDir.resolve("rejected.packet-ids"), 65535, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(tempDir.resolve("rejected.packet-ids"), 65535, PacketIdDurability.BATCHED)) {
       Fixture fixture = fixture(true, store);
       SubscribedEventManager subscription = subscription(QualityOfService.EXACTLY_ONCE);
       fixture.protocol.sendMessage(event(subscription, 99));
@@ -312,7 +315,7 @@ class MqttSessionDeliveryRecoveryTest {
       when(engineSession.getClientConnection()).thenReturn(connection);
       MessageStateManager state = mock(MessageStateManager.class);
       EngineSubscription engine = new EngineSubscription(destination, context, engineSession, state);
-      when(fixture.session.ackRecoveredDelivery(new PacketIdStore.Delivery(key, 141))).thenAnswer(invocation -> {
+      when(fixture.session.ackRecoveredDelivery(new PacketIdDelivery(key, 141))).thenAnswer(invocation -> {
         engine.events().ackReceived(141);
         return java.util.concurrent.CompletableFuture.completedFuture(null);
       });
@@ -389,7 +392,7 @@ class MqttSessionDeliveryRecoveryTest {
       store.setStage(packetId, 1);
       Fixture fixture = fixture(mqtt5, store);
       var committed = new java.util.concurrent.CompletableFuture<Void>();
-      when(fixture.session.ackRecoveredDelivery(new PacketIdStore.Delivery("sensor", 151))).thenReturn(committed);
+      when(fixture.session.ackRecoveredDelivery(new PacketIdDelivery("sensor", 151))).thenReturn(committed);
       if (mqtt5) new io.mapsmessaging.network.protocol.impl.mqtt5.listeners.ConnAckListener5().handlePacket(
           new io.mapsmessaging.network.protocol.impl.mqtt5.packet.ConnAck5(), fixture.session, fixture.endpoint, fixture.protocol);
       else new io.mapsmessaging.network.protocol.impl.mqtt.listeners.ConnAckListener().handlePacket(
@@ -413,7 +416,7 @@ class MqttSessionDeliveryRecoveryTest {
       store.setStage(packetId, 1);
       Fixture fixture = fixture(mqtt5, store);
       var committed = new java.util.concurrent.CompletableFuture<Void>();
-      when(fixture.session.ackRecoveredDelivery(new PacketIdStore.Delivery("sensor", 161))).thenReturn(committed);
+      when(fixture.session.ackRecoveredDelivery(new PacketIdDelivery("sensor", 161))).thenReturn(committed);
       var recovered = mqtt5 ? ((MQTT5Protocol) fixture.protocol).recoverOutgoingDeliveries() : ((MQTTProtocol) fixture.protocol).recoverOutgoingDeliveries();
       committed.completeExceptionally(new IOException("engine commit failed"));
       assertTrue(recovered.isCompletedExceptionally());
@@ -433,7 +436,7 @@ class MqttSessionDeliveryRecoveryTest {
       store.setStage(packetId, 1);
       Fixture fixture = fixture(mqtt5, store);
       var committed = new java.util.concurrent.CompletableFuture<Void>();
-      when(fixture.session.ackRecoveredDelivery(new PacketIdStore.Delivery("sensor", 171))).thenReturn(committed);
+      when(fixture.session.ackRecoveredDelivery(new PacketIdDelivery("sensor", 171))).thenReturn(committed);
       if (mqtt5) new io.mapsmessaging.network.protocol.impl.mqtt5.listeners.ConnAckListener5().handlePacket(
           new io.mapsmessaging.network.protocol.impl.mqtt5.packet.ConnAck5(), fixture.session, fixture.endpoint, fixture.protocol);
       else new io.mapsmessaging.network.protocol.impl.mqtt.listeners.ConnAckListener().handlePacket(
@@ -480,12 +483,12 @@ class MqttSessionDeliveryRecoveryTest {
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
   void normalPubrecWaitsForBrokerCommitAndIgnoresPrematurePubcomp(boolean mqtt5) throws Exception {
-    try (PacketIdStore store = PacketIdStore.open(tempDir.resolve("normal-qos2.packet-ids"), 65535, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(tempDir.resolve("normal-qos2.packet-ids"), 65535, PacketIdDurability.BATCHED)) {
       Fixture fixture = fixture(mqtt5, store);
       fixture.protocol.sendMessage(event(subscription(QualityOfService.EXACTLY_ONCE), 201));
       int packetId = identifier(fixture.frames.getFirst());
       var committed = new java.util.concurrent.CompletableFuture<Void>();
-      PacketIdStore.Delivery identity = new PacketIdStore.Delivery("sensor", 201);
+      PacketIdDelivery identity = new PacketIdDelivery("sensor", 201);
       when(fixture.session.ackRecoveredDelivery(identity)).thenReturn(committed);
       receivePubrec(fixture, mqtt5, packetId);
       receivePubrec(fixture, mqtt5, packetId);
@@ -507,12 +510,12 @@ class MqttSessionDeliveryRecoveryTest {
   void normalPubrecCommitFailureRetainsDurableStageWithoutSendingPubrel(boolean mqtt5) throws Exception {
     Path path = tempDir.resolve("failed-normal-qos2.packet-ids");
     int packetId;
-    try (PacketIdStore store = PacketIdStore.open(path, 65535, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(path, 65535, PacketIdDurability.BATCHED)) {
       Fixture fixture = fixture(mqtt5, store);
       fixture.protocol.sendMessage(event(subscription(QualityOfService.EXACTLY_ONCE), 211));
       packetId = identifier(fixture.frames.getFirst());
       var committed = new java.util.concurrent.CompletableFuture<Void>();
-      when(fixture.session.ackRecoveredDelivery(new PacketIdStore.Delivery("sensor", 211))).thenReturn(committed);
+      when(fixture.session.ackRecoveredDelivery(new PacketIdDelivery("sensor", 211))).thenReturn(committed);
       receivePubrec(fixture, mqtt5, packetId);
       committed.completeExceptionally(new IOException("broker commit failed"));
       assertEquals(1, fixture.frames.size());
@@ -520,7 +523,7 @@ class MqttSessionDeliveryRecoveryTest {
       assertEquals(1, store.getStage(packetId));
       verify(fixture.endpoint).close();
     }
-    try (PacketIdStore restored = PacketIdStore.open(path, 65535, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore restored = PacketIdStore.open(path, 65535, PacketIdDurability.BATCHED)) {
       assertEquals(1, restored.getStage(packetId));
       assertEquals(packetId, restored.getPacketId("sensor", 211));
     }
@@ -534,14 +537,14 @@ class MqttSessionDeliveryRecoveryTest {
       fixture.protocol.sendMessage(event(subscription(QualityOfService.EXACTLY_ONCE), 221));
       int packetId = identifier(fixture.frames.getFirst());
       var oldCommit = new java.util.concurrent.CompletableFuture<Void>();
-      when(fixture.session.ackRecoveredDelivery(new PacketIdStore.Delivery("sensor", 221))).thenReturn(oldCommit);
+      when(fixture.session.ackRecoveredDelivery(new PacketIdDelivery("sensor", 221))).thenReturn(oldCommit);
       receivePubrec(fixture, mqtt5, packetId);
       store.clear(packetId);
       fixture.manager.retireDelivery("sensor", 221);
       fixture.protocol.sendMessage(event(subscription(QualityOfService.EXACTLY_ONCE), 222));
       assertEquals(packetId, identifier(fixture.frames.getLast()));
       var newCommit = new java.util.concurrent.CompletableFuture<Void>();
-      when(fixture.session.ackRecoveredDelivery(new PacketIdStore.Delivery("sensor", 222))).thenReturn(newCommit);
+      when(fixture.session.ackRecoveredDelivery(new PacketIdDelivery("sensor", 222))).thenReturn(newCommit);
       receivePubrec(fixture, mqtt5, packetId);
       oldCommit.complete(null);
       assertEquals(2, fixture.frames.size());

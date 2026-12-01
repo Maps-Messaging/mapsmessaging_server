@@ -19,6 +19,8 @@
 
 package io.mapsmessaging.network.protocol.impl.mqtt_sn.v1_2;
 
+import io.mapsmessaging.storage.delivery.PacketIdDelivery;
+
 import io.mapsmessaging.api.MessageEvent;
 import io.mapsmessaging.api.Session;
 import io.mapsmessaging.api.SessionManager;
@@ -55,7 +57,6 @@ import java.util.ArrayDeque;
 import java.util.Queue;
 import java.util.HashMap;
 import java.util.Map;
-import io.mapsmessaging.storage.delivery.PacketIdStore;
 import java.net.SocketAddress;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -77,8 +78,8 @@ public class MQTT_SNProtocol extends Protocol {
   private Integer recoveringPacketId;
   private Session recoverySession;
   private boolean recoveredPubRelSent;
-  private final Map<Integer, PacketIdStore.Delivery> pendingEngineAcknowledgements = new HashMap<>();
-  private final Map<Integer, PacketIdStore.Delivery> reconciledDeliveries = new HashMap<>();
+  private final Map<Integer, PacketIdDelivery> pendingEngineAcknowledgements = new HashMap<>();
+  private final Map<Integer, PacketIdDelivery> reconciledDeliveries = new HashMap<>();
 
   @Getter
   @Setter
@@ -289,7 +290,7 @@ public class MQTT_SNProtocol extends Protocol {
     int identifier = recoveredPubRels.peek();
     recoveringPacketId = identifier;
     try {
-      PacketIdStore.Delivery delivery = recoverySession.getPacketIdStore().getDelivery(identifier);
+      PacketIdDelivery delivery = recoverySession.getPacketIdStore().getDelivery(identifier);
       if (delivery == null) {
         recoveredPubRels.poll();
         sendNextRecoveredPubRel();
@@ -322,7 +323,7 @@ public class MQTT_SNProtocol extends Protocol {
 
   public synchronized void sendPubRelAfterEngineAck(int identifier, Session currentSession) {
     try {
-      PacketIdStore.Delivery delivery = currentSession.getPacketIdStore().getDelivery(identifier);
+      PacketIdDelivery delivery = currentSession.getPacketIdStore().getDelivery(identifier);
       if (delivery == null) {
         throw new IOException("No durable delivery for PUBREC " + identifier);
       }

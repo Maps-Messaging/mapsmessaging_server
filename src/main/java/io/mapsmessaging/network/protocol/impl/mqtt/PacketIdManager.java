@@ -19,6 +19,9 @@
 
 package io.mapsmessaging.network.protocol.impl.mqtt;
 
+import io.mapsmessaging.storage.delivery.PacketIdDelivery;
+import io.mapsmessaging.storage.delivery.PacketIdAllocation;
+
 import io.mapsmessaging.api.SubscribedEventManager;
 import io.mapsmessaging.storage.delivery.PacketIdStore;
 import java.io.IOException;
@@ -52,8 +55,8 @@ public class PacketIdManager {
   private final Set<Integer> runtimePubComp = new HashSet<>();
   private final Set<Integer> controlIds = new HashSet<>();
 
-  private final Map<Integer, PacketIdStore.Delivery> deliveryIdentities = new HashMap<>();
-  private final Set<PacketIdStore.Delivery> completedRecovery = new LinkedHashSet<>();
+  private final Map<Integer, PacketIdDelivery> deliveryIdentities = new HashMap<>();
+  private final Set<PacketIdDelivery> completedRecovery = new LinkedHashSet<>();
 
   private int packetId;
   private int maximumOutstanding;
@@ -108,7 +111,7 @@ public class PacketIdManager {
     }
     deliveryStore = store;
     try {
-      for (Map.Entry<Integer, PacketIdStore.Delivery> entry : store.outstanding().entrySet()) {
+      for (Map.Entry<Integer, PacketIdDelivery> entry : store.outstanding().entrySet()) {
         if (store.getStage(entry.getKey()) == 1) {
           outstandingPacketId.put(entry.getKey(), new PacketIdentifierMap(entry.getKey(), null, entry.getValue().messageId()));
           existingPacketIds.add(entry.getKey());
@@ -140,7 +143,7 @@ public class PacketIdManager {
     return null;
   }
 
-  public synchronized PacketIdStore.Delivery getDelivery(int identifier) {
+  public synchronized PacketIdDelivery getDelivery(int identifier) {
     return deliveryIdentities.get(identifier);
   }
 
@@ -166,14 +169,14 @@ public class PacketIdManager {
 
   /** Reconciles broker interest that arrives after a restored PUBREL already completed. */
   public synchronized boolean consumeCompletedRecovery(SubscribedEventManager subscription, long messageId) {
-    return completedRecovery.remove(new PacketIdStore.Delivery(deliveryKey(subscription), messageId));
+    return completedRecovery.remove(new PacketIdDelivery(deliveryKey(subscription), messageId));
   }
 
   public synchronized boolean tryAcquireSendSlot(SubscribedEventManager subscription, long messageId) {
     if (subscription != null) {
       Integer existing = getPacketIdentifier(subscription, messageId);
       if ((existing != null && outstandingPacketId.containsKey(existing))
-          || completedRecovery.contains(new PacketIdStore.Delivery(deliveryKey(subscription), messageId))) return true;
+          || completedRecovery.contains(new PacketIdDelivery(deliveryKey(subscription), messageId))) return true;
     }
     return tryAcquireSendSlot(subscription);
   }
@@ -187,8 +190,8 @@ public class PacketIdManager {
     SubscribedEventManager wake;
     synchronized (this) {
       List<Integer> identifiers = new ArrayList<>();
-      for (Map.Entry<Integer, PacketIdStore.Delivery> entry : deliveryIdentities.entrySet()) {
-        PacketIdStore.Delivery identity = entry.getValue();
+      for (Map.Entry<Integer, PacketIdDelivery> entry : deliveryIdentities.entrySet()) {
+        PacketIdDelivery identity = entry.getValue();
         if (identity.topic().equals(key) && (messageId == null || identity.messageId() == messageId)) {
           try {
             Integer current = deliveryStore == null ? null : deliveryStore.getPacketId(identity.topic(), identity.messageId());
@@ -241,7 +244,7 @@ public class PacketIdManager {
       for (Map.Entry<Integer, PacketIdentifierMap> entry : outstandingPacketId.entrySet()) {
         PacketIdentifierMap mapping = entry.getValue();
         if (mapping.getSubscription() == subscription && mapping.getMessageId() == messageId) {
-          PacketIdStore.Delivery identity = deliveryIdentities.get(entry.getKey());
+          PacketIdDelivery identity = deliveryIdentities.get(entry.getKey());
           if (identity != null) key = identity.topic();
           else if (deliveryStore == null) { completePacketId(entry.getKey()); return; }
           break;
@@ -335,19 +338,19 @@ public class PacketIdManager {
               throw new PacketIdentifierExhaustedException();
             }
           }
-          PacketIdStore.Allocation allocation = deliveryStore.allocate(key, messageId);
+          PacketIdAllocation allocation = deliveryStore.allocate(key, messageId);
           if (qos > 0) deliveryStore.setQos(allocation.packetId(), qos);
           deliveryStore.flush();
           int identifier = allocation.packetId();
           if (allocation.existing()) existingPacketIds.add(identifier); else existingPacketIds.remove(identifier);
-          PacketIdStore.Delivery identity = new PacketIdStore.Delivery(key, messageId);
+          PacketIdDelivery identity = new PacketIdDelivery(key, messageId);
           List<Integer> stale = deliveryIdentities.entrySet().stream().filter(entry -> entry.getKey() != identifier && entry.getValue().equals(identity))
               .map(Map.Entry::getKey).toList();
           for (int retired : stale) {
             deliveryIdentities.remove(retired); outstandingPacketId.remove(retired); existingPacketIds.remove(retired);
           }
           outstandingPacketId.put(identifier, new PacketIdentifierMap(identifier, subscription, messageId));
-          deliveryIdentities.put(identifier, new PacketIdStore.Delivery(key, messageId));
+          deliveryIdentities.put(identifier, new PacketIdDelivery(key, messageId));
           return identifier;
         } catch (IOException failure) {
           throw new UncheckedIOException(failure);
@@ -427,7 +430,7 @@ public class PacketIdManager {
             }
           }
           else {
-            PacketIdStore.Delivery identity = deliveryIdentities.get(id);
+            PacketIdDelivery identity = deliveryIdentities.get(id);
             boolean awaitingPubComp = deliveryStore.getStage(id) == 1;
             if (identity != null && Integer.valueOf(id).equals(deliveryStore.getPacketId(identity.topic(), identity.messageId()))
                 && deliveryStore.clear(identity.topic(), identity.messageId())) {

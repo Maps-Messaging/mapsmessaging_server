@@ -19,6 +19,8 @@
 
 package io.mapsmessaging.engine.destination.subscription.modes;
 
+import io.mapsmessaging.storage.delivery.PacketIdDelivery;
+
 
 import io.mapsmessaging.api.SubscribedEventManager;
 import io.mapsmessaging.api.features.DestinationMode;
@@ -36,7 +38,6 @@ import io.mapsmessaging.engine.tasks.Response;
 import io.mapsmessaging.engine.tasks.SubscriptionResponse;
 import io.mapsmessaging.logging.Logger;
 import io.mapsmessaging.logging.ServerLogMessages;
-import io.mapsmessaging.storage.delivery.PacketIdStore;
 import lombok.Getter;
 
 import java.io.IOException;
@@ -70,7 +71,7 @@ public abstract class SubscriptionModeManager {
     }
   }
 
-  public java.util.concurrent.CompletableFuture<Void> acknowledgeRecoveredDelivery(PacketIdStore.Delivery delivery) {
+  public java.util.concurrent.CompletableFuture<Void> acknowledgeRecoveredDelivery(PacketIdDelivery delivery) {
     for (Subscription subscription : allSubscriptions()) {
       if (!subscription.isContextEmpty() && subscription.getDeliveryKey().equals(delivery.topic())) {
         return subscription.acknowledgeRecoveredDelivery(delivery.messageId());

@@ -22,7 +22,7 @@ class PacketIdStoreTest {
       assertFalse(first.existing());
       assertEquals(1, first.packetId());
       assertEquals(first.packetId(), store.getPacketId("topic/a", Long.MAX_VALUE));
-      assertEquals(new PacketIdStore.Delivery("topic/a", Long.MAX_VALUE), store.getDelivery(first.packetId()));
+      assertEquals(new PacketIdDelivery("topic/a", Long.MAX_VALUE), store.getDelivery(first.packetId()));
       var replay = store.allocate("topic/a", Long.MAX_VALUE);
       assertTrue(replay.existing());
       assertEquals(first.packetId(), replay.packetId());
@@ -62,11 +62,11 @@ class PacketIdStoreTest {
   @Test void persistent_restart_preserves_mappings_and_clears() throws Exception {
     Path file = directory.resolve("packets");
     int retained;
-    try (PacketIdStore store = PacketIdStore.open(file, 5, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 5, PacketIdDurability.BATCHED)) {
       retained = store.allocate("temperature/é", Long.MIN_VALUE).packetId();
       store.allocate("removed", 2); store.clear("removed", 2); store.flush();
     }
-    try (PacketIdStore store = PacketIdStore.open(file, 5, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 5, PacketIdDurability.BATCHED)) {
       assertTrue(store.allocate("temperature/é", Long.MIN_VALUE).existing());
       assertEquals(retained, store.getPacketId("temperature/é", Long.MIN_VALUE));
       assertNull(store.getPacketId("removed", 2));
@@ -76,7 +76,7 @@ class PacketIdStoreTest {
 
   @Test void compaction_reclaims_history_without_losing_active_mappings() throws Exception {
     Path file = directory.resolve("packets");
-    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdDurability.SYNC)) {
       int stable = store.allocate("stable", 9).packetId();
       for (int i = 0; i < 100; i++) { int id = store.allocate("churn", i).packetId(); store.clear(id); }
       long before = Files.size(file);
@@ -85,7 +85,7 @@ class PacketIdStoreTest {
       assertEquals(stable, store.getPacketId("stable", 9));
       store.allocate("after", 99);
     }
-    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdDurability.SYNC)) {
       assertEquals(2, store.size());
       assertTrue(store.allocate("after", 99).existing());
     }
@@ -93,38 +93,38 @@ class PacketIdStoreTest {
 
   @Test void owner_lock_is_held_until_close() throws Exception {
     Path file = directory.resolve("packets");
-    try (PacketIdStore first = PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC)) {
-      assertThrows(IOException.class, () -> PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC));
+    try (PacketIdStore first = PacketIdStore.open(file, 3, PacketIdDurability.SYNC)) {
+      assertThrows(IOException.class, () -> PacketIdStore.open(file, 3, PacketIdDurability.SYNC));
       first.allocate("a", 1);
       first.compact();
-      assertThrows(IOException.class, () -> PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC));
+      assertThrows(IOException.class, () -> PacketIdStore.open(file, 3, PacketIdDurability.SYNC));
     }
-    try (PacketIdStore reopened = PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC)) { assertEquals(1, reopened.size()); }
+    try (PacketIdStore reopened = PacketIdStore.open(file, 3, PacketIdDurability.SYNC)) { assertEquals(1, reopened.size()); }
   }
 
   @Test void checksum_corruption_fails_closed() throws Exception {
     Path file = directory.resolve("packets");
-    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC)) { store.allocate("a", 1); }
+    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdDurability.SYNC)) { store.allocate("a", 1); }
     byte[] bytes = Files.readAllBytes(file); bytes[bytes.length - 1] ^= 1; Files.write(file, bytes);
-    assertThrows(IOException.class, () -> PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC));
+    assertThrows(IOException.class, () -> PacketIdStore.open(file, 3, PacketIdDurability.SYNC));
   }
 
   @Test void partial_final_append_is_removed_and_prior_records_recover() throws Exception {
     Path file = directory.resolve("packets");
-    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC)) { store.allocate("a", 1); }
+    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdDurability.SYNC)) { store.allocate("a", 1); }
     long length = Files.size(file);
     Files.write(file, new byte[]{0,0}, java.nio.file.StandardOpenOption.APPEND);
-    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdDurability.SYNC)) {
       assertEquals(length, Files.size(file)); assertTrue(store.allocate("a", 1).existing());
     }
   }
 
   @Test void wrong_capacity_and_truncated_header_fail_closed() throws Exception {
     Path file = directory.resolve("packets");
-    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC)) { store.allocate("a", 1); }
-    assertThrows(IOException.class, () -> PacketIdStore.open(file, 4, PacketIdStore.Durability.SYNC));
+    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdDurability.SYNC)) { store.allocate("a", 1); }
+    assertThrows(IOException.class, () -> PacketIdStore.open(file, 4, PacketIdDurability.SYNC));
     Files.write(file, new byte[]{1,2});
-    assertThrows(IOException.class, () -> PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC));
+    assertThrows(IOException.class, () -> PacketIdStore.open(file, 3, PacketIdDurability.SYNC));
   }
 
   @Test void concurrent_allocations_are_unique_and_same_key_is_idempotent() throws Exception {
@@ -159,7 +159,7 @@ class PacketIdStoreTest {
   }
   @Test void lookups_and_existing_allocations_do_not_append_and_ack_is_small() throws Exception {
     Path file = directory.resolve("packets");
-    try (PacketIdStore store = PacketIdStore.open(file, 10, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 10, PacketIdDurability.BATCHED)) {
       int id = store.allocate("a", 1).packetId();
       long length = Files.size(file);
       for (int i = 0; i < 100; i++) {
@@ -188,12 +188,12 @@ class PacketIdStoreTest {
   @Test void partial_record_body_recovers_only_complete_records() throws Exception {
     Path file = directory.resolve("packets");
     long completeLength;
-    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdDurability.SYNC)) {
       store.allocate("a", 1); completeLength = Files.size(file); store.allocate("b", 2);
     }
     byte[] bytes = Files.readAllBytes(file);
     Files.write(file, java.util.Arrays.copyOf(bytes, bytes.length - 3));
-    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdDurability.SYNC)) {
       assertEquals(completeLength, Files.size(file));
       assertEquals(1, store.size());
       assertNull(store.getPacketId("b", 2));
@@ -203,7 +203,7 @@ class PacketIdStoreTest {
 
   @Test void persistence_write_failure_poison_prevents_untracked_delivery() throws Exception {
     Path file = directory.resolve("packets");
-    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdDurability.SYNC)) {
       var journalField = PacketIdStore.class.getDeclaredField("journal"); journalField.setAccessible(true);
       Object journal = journalField.get(store);
       var channelField = PacketIdJournal.class.getDeclaredField("channel"); channelField.setAccessible(true);
@@ -212,7 +212,7 @@ class PacketIdStoreTest {
       assertThrows(IOException.class, () -> store.getPacketId("a", 1));
       assertThrows(IOException.class, () -> store.clear(1));
     }
-    try (PacketIdStore reopened = PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC)) { assertEquals(0, reopened.size()); }
+    try (PacketIdStore reopened = PacketIdStore.open(file, 3, PacketIdDurability.SYNC)) { assertEquals(0, reopened.size()); }
   }
 
   @Test void invalid_unicode_and_oversized_topics_are_rejected_without_mutation() throws Exception {
@@ -225,23 +225,23 @@ class PacketIdStoreTest {
 
   @Test void corrupt_length_fails_closed_without_truncating_durable_records() throws Exception {
     Path file = directory.resolve("packets");
-    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC)) { store.allocate("a", 1); }
+    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdDurability.SYNC)) { store.allocate("a", 1); }
     byte[] bytes = Files.readAllBytes(file); bytes[19] ^= 64; Files.write(file, bytes);
     long length = Files.size(file);
-    assertThrows(IOException.class, () -> PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC));
+    assertThrows(IOException.class, () -> PacketIdStore.open(file, 3, PacketIdDurability.SYNC));
     assertEquals(length, Files.size(file));
   }
 
   @Test void symbolic_link_cannot_bypass_journal_ownership() throws Exception {
     Path file = directory.resolve("packets");
     Path alias = directory.resolve("alias");
-    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdDurability.SYNC)) {
       try { Files.createSymbolicLink(alias, file); }
       catch (java.nio.file.FileSystemException unavailable) {
         if (!System.getProperty("os.name", "").startsWith("Windows")) throw unavailable;
         org.junit.jupiter.api.Assumptions.abort("Windows user lacks symbolic-link capability: " + unavailable.getReason());
       }
-      assertThrows(IOException.class, () -> PacketIdStore.open(alias, 3, PacketIdStore.Durability.SYNC));
+      assertThrows(IOException.class, () -> PacketIdStore.open(alias, 3, PacketIdDurability.SYNC));
       store.allocate("a", 1);
     }
   }
@@ -256,7 +256,7 @@ class PacketIdStoreTest {
       process.onExit().get(10, java.util.concurrent.TimeUnit.SECONDS);
       assertEquals(0, process.exitValue(), new String(process.getInputStream().readAllBytes()));
     } finally { if (process.isAlive()) process.destroyForcibly(); }
-    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdDurability.SYNC)) {
       assertEquals(1, store.getPacketId("a", 7));
       assertTrue(store.allocate("a", 7).existing());
     }
@@ -266,7 +266,7 @@ class PacketIdStoreTest {
     Path file = directory.resolve("stages");
     int awaiting;
     int publishing;
-    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdDurability.BATCHED)) {
       awaiting = store.allocate("qos2", 1).packetId();
       publishing = store.allocate("qos1", 2).packetId();
       assertEquals(0, store.getStage(awaiting));
@@ -280,14 +280,14 @@ class PacketIdStoreTest {
       assertThrows(IllegalArgumentException.class, () -> store.setStage(3, 1));
       store.flush();
     }
-    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdDurability.BATCHED)) {
       assertEquals(1, store.getStage(awaiting));
       assertEquals(2, store.getQos(awaiting));
       assertEquals(0, store.getQos(publishing));
       assertEquals(0, store.getStage(publishing));
       store.compact();
     }
-    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdDurability.BATCHED)) {
       assertEquals(1, store.getStage(awaiting));
       assertEquals(2, store.getQos(awaiting));
       assertEquals(0, store.getQos(publishing));
@@ -301,38 +301,38 @@ class PacketIdStoreTest {
 
   @Test void corrupt_stage_update_fails_closed() throws Exception {
     Path file = directory.resolve("stages");
-    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdDurability.SYNC)) {
       store.setStage(store.allocate("qos2", 1).packetId(), 1);
     }
     byte[] bytes = Files.readAllBytes(file);
     bytes[bytes.length - 5] ^= 1;
     Files.write(file, bytes);
-    assertThrows(IOException.class, () -> PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC));
+    assertThrows(IOException.class, () -> PacketIdStore.open(file, 3, PacketIdDurability.SYNC));
   }
 
   @Test void partial_stage_update_recovers_publish_stage_and_can_advance_again() throws Exception {
     Path file = directory.resolve("partial-stage");
     long allocationLength;
-    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdDurability.SYNC)) {
       int packetId = store.allocate("qos2", 1).packetId();
       allocationLength = Files.size(file);
       store.setStage(packetId, 1);
     }
     byte[] bytes = Files.readAllBytes(file);
     Files.write(file, java.util.Arrays.copyOf(bytes, bytes.length - 1));
-    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdDurability.SYNC)) {
       assertEquals(allocationLength, Files.size(file));
       assertEquals(0, store.getStage(1));
       store.setStage(1, 1);
     }
-    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdDurability.SYNC)) {
       assertEquals(1, store.getStage(1));
     }
   }
 
   @Test void checksummed_invalid_stage_update_is_rejected() throws Exception {
     Path file = directory.resolve("invalid-stage");
-    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdDurability.SYNC)) {
       store.setStage(store.allocate("qos2", 1).packetId(), 1);
     }
     byte[] valid = Files.readAllBytes(file);
@@ -344,7 +344,7 @@ class PacketIdStoreTest {
       crc.update(bytes, bodyOffset, 6);
       java.nio.ByteBuffer.wrap(bytes).putInt(bytes.length - 4, (int) crc.getValue());
       Files.write(file, bytes);
-      assertThrows(IOException.class, () -> PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC));
+      assertThrows(IOException.class, () -> PacketIdStore.open(file, 3, PacketIdDurability.SYNC));
     }
     byte[] missingDelivery = valid.clone();
     java.nio.ByteBuffer.wrap(missingDelivery).putInt(bodyOffset + 1, 2);
@@ -352,11 +352,11 @@ class PacketIdStoreTest {
     crc.update(missingDelivery, bodyOffset, 6);
     java.nio.ByteBuffer.wrap(missingDelivery).putInt(missingDelivery.length - 4, (int) crc.getValue());
     Files.write(file, missingDelivery);
-    assertThrows(IOException.class, () -> PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC));
+    assertThrows(IOException.class, () -> PacketIdStore.open(file, 3, PacketIdDurability.SYNC));
     Files.write(file, valid);
     Files.write(file, java.util.Arrays.copyOfRange(valid, bodyOffset - 8, valid.length),
         java.nio.file.StandardOpenOption.APPEND);
-    assertThrows(IOException.class, () -> PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC));
+    assertThrows(IOException.class, () -> PacketIdStore.open(file, 3, PacketIdDurability.SYNC));
   }
 
   @Test void control_reservations_share_capacity_and_release_without_delivery_mutation() throws Exception {
@@ -381,7 +381,7 @@ class PacketIdStoreTest {
 
   @Test void control_reservations_are_never_written_or_restored() throws Exception {
     Path file = directory.resolve("control");
-    try (PacketIdStore store = PacketIdStore.open(file, 2, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 2, PacketIdDurability.BATCHED)) {
       store.allocate("a", 1);
       long length = Files.size(file);
       assertEquals(2, store.reservePacketId());
@@ -389,7 +389,7 @@ class PacketIdStoreTest {
       store.compact();
       assertThrows(IOException.class, store::reservePacketId);
     }
-    try (PacketIdStore store = PacketIdStore.open(file, 2, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 2, PacketIdDurability.BATCHED)) {
       assertEquals(1, store.size());
       assertEquals(2, store.reservePacketId());
     }
@@ -397,7 +397,7 @@ class PacketIdStoreTest {
 
   @Test void qos_is_immutable_and_survives_restart_compaction_and_id_reuse() throws Exception {
     Path file = directory.resolve("qos");
-    try (PacketIdStore store = PacketIdStore.open(file, 2, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 2, PacketIdDurability.BATCHED)) {
       int qos2 = store.allocate("qos2", 1).packetId();
       int qos1 = store.allocate("qos1", 2).packetId();
       assertEquals(0, store.getQos(qos2));
@@ -412,13 +412,13 @@ class PacketIdStoreTest {
       assertThrows(IllegalArgumentException.class, () -> store.setQos(qos1, 0));
       store.flush();
     }
-    try (PacketIdStore store = PacketIdStore.open(file, 2, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 2, PacketIdDurability.BATCHED)) {
       assertEquals(2, store.getQos(1));
       assertEquals(1, store.getQos(2));
       assertThrows(IllegalArgumentException.class, () -> store.setQos(1, 1));
       store.compact();
     }
-    try (PacketIdStore store = PacketIdStore.open(file, 2, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 2, PacketIdDurability.BATCHED)) {
       assertEquals(2, store.getQos(1));
       assertEquals(1, store.getQos(2));
       store.clear(1);
@@ -430,14 +430,14 @@ class PacketIdStoreTest {
 
   @Test void qos_update_corruption_and_invalid_checksummed_value_fail_closed() throws Exception {
     Path file = directory.resolve("qos-corrupt");
-    try (PacketIdStore store = PacketIdStore.open(file, 2, PacketIdStore.Durability.SYNC)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 2, PacketIdDurability.SYNC)) {
       store.setQos(store.allocate("qos2", 1).packetId(), 2);
     }
     byte[] valid = Files.readAllBytes(file);
     byte[] corrupt = valid.clone();
     corrupt[corrupt.length - 1] ^= 1;
     Files.write(file, corrupt);
-    assertThrows(IOException.class, () -> PacketIdStore.open(file, 2, PacketIdStore.Durability.SYNC));
+    assertThrows(IOException.class, () -> PacketIdStore.open(file, 2, PacketIdDurability.SYNC));
     for (int invalidQos : new int[]{0, 3, 255}) {
       byte[] bytes = valid.clone();
       int bodyOffset = bytes.length - 10;
@@ -446,10 +446,10 @@ class PacketIdStoreTest {
       crc.update(bytes, bodyOffset, 6);
       java.nio.ByteBuffer.wrap(bytes).putInt(bytes.length - 4, (int) crc.getValue());
       Files.write(file, bytes);
-      assertThrows(IOException.class, () -> PacketIdStore.open(file, 2, PacketIdStore.Durability.SYNC));
+      assertThrows(IOException.class, () -> PacketIdStore.open(file, 2, PacketIdDurability.SYNC));
     }
     Files.write(file, java.util.Arrays.copyOf(valid, valid.length - 1));
-    try (PacketIdStore store = PacketIdStore.open(file, 2, PacketIdStore.Durability.SYNC)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 2, PacketIdDurability.SYNC)) {
       assertEquals(0, store.getQos(1));
       store.setQos(1, 2);
       assertEquals(2, store.getQos(1));
@@ -474,7 +474,7 @@ class PacketIdStoreTest {
 
   @Test void bulk_clear_matches_exact_key_and_all_stages_without_touching_reservations() throws Exception {
     Path file = directory.resolve("bulk");
-    try (PacketIdStore store = PacketIdStore.open(file, 4, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 4, PacketIdDurability.BATCHED)) {
       store.setStage(store.allocate("key", 1).packetId(), 1);
       store.allocate("key", 2);
       int retained = store.allocate("key/other", 3).packetId();
@@ -487,7 +487,7 @@ class PacketIdStoreTest {
       assertTrue(store.releaseReservedPacketId(control));
       assertThrows(IllegalArgumentException.class, () -> store.setQos(1, 2));
     }
-    try (PacketIdStore store = PacketIdStore.open(file, 4, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 4, PacketIdDurability.BATCHED)) {
       assertEquals(1, store.size());
       assertEquals(1, store.getQos(store.getPacketId("key/other", 3)));
     }
@@ -496,7 +496,7 @@ class PacketIdStoreTest {
   @Test void flush_automatically_compacts_large_dead_history_preserving_delivery_state() throws Exception {
     Path file = directory.resolve("automatic-compaction");
     int retained;
-    try (PacketIdStore store = PacketIdStore.open(file, 2, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 2, PacketIdDurability.BATCHED)) {
       retained = store.allocate("held", 1).packetId();
       store.setQos(retained, 2);
       store.setStage(retained, 1);
@@ -514,7 +514,7 @@ class PacketIdStoreTest {
       store.flush();
       assertEquals(compactedLength, Files.size(file));
     }
-    try (PacketIdStore store = PacketIdStore.open(file, 2, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 2, PacketIdDurability.BATCHED)) {
       assertEquals(1, store.size());
       assertEquals(retained, store.getPacketId("held", 1));
       assertEquals(2, store.getQos(retained));
@@ -524,7 +524,7 @@ class PacketIdStoreTest {
 
   @Test void flush_keeps_small_dead_history_append_only() throws Exception {
     Path file = directory.resolve("below-compaction-threshold");
-    try (PacketIdStore store = PacketIdStore.open(file, 2, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 2, PacketIdDurability.BATCHED)) {
       for (int message = 0; message < 100; message++) {
         store.clear(store.allocate("churn", message).packetId());
       }
@@ -536,7 +536,7 @@ class PacketIdStoreTest {
 
   @Test void flush_keeps_large_journal_when_live_records_dominate() throws Exception {
     Path file = directory.resolve("mostly-live");
-    try (PacketIdStore store = PacketIdStore.open(file, 12000, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 12000, PacketIdDurability.BATCHED)) {
       String topic = "long-live-key/" + "a".repeat(100);
       for (int message = 0; message < 11000; message++) store.allocate(topic, message);
       for (int message = 0; message < 100; message++) store.clear(topic, message);
@@ -550,13 +550,13 @@ class PacketIdStoreTest {
 
   @Test void automatic_compaction_counts_recovered_records() throws Exception {
     Path file = directory.resolve("recovered-history");
-    try (PacketIdStore store = PacketIdStore.open(file, 1, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 1, PacketIdDurability.BATCHED)) {
       for (int message = 0; message < 24000; message++) {
         store.clear(store.allocate("churn", message).packetId());
       }
     }
     assertTrue(Files.size(file) >= 1024 * 1024);
-    try (PacketIdStore store = PacketIdStore.open(file, 1, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 1, PacketIdDurability.BATCHED)) {
       store.flush();
       assertEquals(16, Files.size(file));
       assertEquals(0, store.size());
@@ -565,7 +565,7 @@ class PacketIdStoreTest {
 
   public static class CrashWriter {
     public static void main(String[] arguments) throws Exception {
-      PacketIdStore store = PacketIdStore.open(Path.of(arguments[0]), 3, PacketIdStore.Durability.SYNC);
+      PacketIdStore store = PacketIdStore.open(Path.of(arguments[0]), 3, PacketIdDurability.SYNC);
       store.allocate("a", 7);
       Runtime.getRuntime().halt(0);
     }
@@ -574,7 +574,7 @@ class PacketIdStoreTest {
   @Test void failed_compaction_poison_retains_original_records_and_releases_lock() throws Exception {
     Path file = directory.resolve("packets");
     Path blocked = directory.resolve("blocked");
-    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdDurability.SYNC)) {
       store.allocate("a", 1);
       Files.createDirectory(blocked); Files.writeString(blocked.resolve("blocker"), "block");
       var journalField = PacketIdStore.class.getDeclaredField("journal"); journalField.setAccessible(true);
@@ -585,15 +585,15 @@ class PacketIdStoreTest {
       assertThrows(IOException.class, () -> store.allocate("b", 2));
     }
 
-    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC)) { assertTrue(store.allocate("a", 1).existing()); }
+    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdDurability.SYNC)) { assertTrue(store.allocate("a", 1).existing()); }
   }
 
   @Test void hard_link_cannot_bypass_active_journal_ownership() throws Exception {
     Path file = directory.resolve("packets");
     Path alias = directory.resolve("hard-alias");
-    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdStore.Durability.SYNC)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 3, PacketIdDurability.SYNC)) {
       Files.createLink(alias, file);
-      assertThrows(IOException.class, () -> PacketIdStore.open(alias, 3, PacketIdStore.Durability.SYNC));
+      assertThrows(IOException.class, () -> PacketIdStore.open(alias, 3, PacketIdDurability.SYNC));
       store.allocate("a", 1);
     }
   }

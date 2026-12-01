@@ -4,6 +4,8 @@
  */
 package io.mapsmessaging.engine.session;
 
+import io.mapsmessaging.storage.delivery.PacketIdDurability;
+
 import io.mapsmessaging.engine.destination.DestinationManager;
 import io.mapsmessaging.engine.destination.subscription.SubscriptionController;
 import io.mapsmessaging.engine.session.security.SecurityContext;
@@ -53,7 +55,7 @@ class SessionPacketIdStoreTest {
     int packetId = store.allocate("sensor", 42).packetId();
     assertSame(store, session.getOrCreatePacketIdStore(32));
     Path state = packetPath(session);
-    assertThrows(IOException.class, () -> PacketIdStore.open(state, 32, PacketIdStore.Durability.BATCHED));
+    assertThrows(IOException.class, () -> PacketIdStore.open(state, 32, PacketIdDurability.BATCHED));
     session.close();
     assertTrue(Files.isRegularFile(state));
     PersistentSessionManager restoredManager = manager();
@@ -131,12 +133,12 @@ class SessionPacketIdStoreTest {
     assertNull(session.getPacketIdStore());
     session.clearPacketIdMapping("sensor", 42);
     session.clearPacketIdMapping("sensor", 43);
-    try (PacketIdStore restored = PacketIdStore.open(path, 32, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore restored = PacketIdStore.open(path, 32, PacketIdDurability.BATCHED)) {
       assertEquals(accepted, restored.getPacketId("sensor", 42));
       assertNull(restored.getPacketId("sensor", 43));
     }
     session.clearPacketIdMappings("sensor");
-    try (PacketIdStore restored = PacketIdStore.open(path, 32, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore restored = PacketIdStore.open(path, 32, PacketIdDurability.BATCHED)) {
       assertNull(restored.getPacketId("sensor", 42));
       assertNotNull(restored.getPacketId("other", 44));
     }

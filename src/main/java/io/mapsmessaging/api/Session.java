@@ -78,7 +78,7 @@ public class Session {
     return sessionImpl.getPacketIdStore();
   }
 
-  public CompletableFuture<Void> ackRecoveredDelivery(io.mapsmessaging.storage.delivery.PacketIdStore.Delivery delivery) {
+  public CompletableFuture<Void> ackRecoveredDelivery(io.mapsmessaging.storage.delivery.PacketIdDelivery delivery) {
     return sessionImpl.ackRecoveredDelivery(delivery);
   }
 

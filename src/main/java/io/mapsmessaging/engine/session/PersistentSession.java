@@ -99,7 +99,7 @@ public class PersistentSession extends SessionImpl{
   protected io.mapsmessaging.storage.delivery.PacketIdStore createPacketIdStore(int maximum) throws IOException {
     io.mapsmessaging.storage.delivery.PacketIdStore candidate = io.mapsmessaging.storage.delivery.PacketIdStore.open(
         Paths.get(storeName.replaceFirst("\\.bin$", ".packet-ids")), maximum,
-        io.mapsmessaging.storage.delivery.PacketIdStore.Durability.BATCHED);
+        io.mapsmessaging.storage.delivery.PacketIdDurability.BATCHED);
     try {
       // Delivery-only sessions must remain discoverable after restart and eligible for expiry.
       if (!Files.isRegularFile(Paths.get(storeName))) {

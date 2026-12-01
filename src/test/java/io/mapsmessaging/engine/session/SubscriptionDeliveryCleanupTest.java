@@ -4,6 +4,9 @@
  */
 package io.mapsmessaging.engine.session;
 
+import io.mapsmessaging.storage.delivery.PacketIdDelivery;
+import io.mapsmessaging.storage.delivery.PacketIdDurability;
+
 import io.mapsmessaging.engine.Constants;
 import io.mapsmessaging.engine.destination.DestinationImpl;
 import io.mapsmessaging.engine.destination.DestinationManager;
@@ -41,7 +44,7 @@ class SubscriptionDeliveryCleanupTest {
     try (MockedStatic<ThreadLocalContext> ignored = mockStatic(ThreadLocalContext.class)) {
       subscription.expired(42);
     }
-    try (PacketIdStore restored = PacketIdStore.open(packetPath(owner), 32, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore restored = PacketIdStore.open(packetPath(owner), 32, PacketIdDurability.BATCHED)) {
       assertNull(restored.getPacketId(key, 42));
       assertNull(restored.getDelivery(packetId));
     }
@@ -59,7 +62,7 @@ class SubscriptionDeliveryCleanupTest {
     subscription.hibernate();
     owner.close();
     state.register(43);
-    try (PacketIdStore restored = PacketIdStore.open(packetPath(owner), 32, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore restored = PacketIdStore.open(packetPath(owner), 32, PacketIdDurability.BATCHED)) {
       assertNull(restored.getDelivery(packetId));
       assertNull(restored.getPacketId(key, 42));
     }
@@ -88,7 +91,7 @@ class SubscriptionDeliveryCleanupTest {
     int evicted;
     int expired;
     int awaitingPubcomp;
-    try (PacketIdStore store = PacketIdStore.open(journal, 65535, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(journal, 65535, PacketIdDurability.BATCHED)) {
       evicted = store.allocate(key, 42).packetId();
       expired = store.allocate(key, 43).packetId();
       awaitingPubcomp = store.allocate(key, 44).packetId();
@@ -100,7 +103,7 @@ class SubscriptionDeliveryCleanupTest {
       restored.expired(43);
       restored.expired(44);
     }
-    try (PacketIdStore store = PacketIdStore.open(journal, 65535, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(journal, 65535, PacketIdDurability.BATCHED)) {
       assertNull(store.getDelivery(evicted));
       assertNull(store.getPacketId(key, 42));
       assertNull(store.getDelivery(expired));
@@ -109,7 +112,7 @@ class SubscriptionDeliveryCleanupTest {
       assertEquals(1, store.getStage(awaitingPubcomp));
     }
     restored.removeContext(restored.getContext());
-    try (PacketIdStore store = PacketIdStore.open(journal, 65535, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(journal, 65535, PacketIdDurability.BATCHED)) {
       assertEquals(0, store.size());
     }
   }
@@ -128,7 +131,7 @@ class SubscriptionDeliveryCleanupTest {
     controller.setDeliveryJournalPath(journal);
     DestinationSubscription later = subscription(null, state());
     controller.addPhysical(later);
-    try (PacketIdStore store = PacketIdStore.open(journal, 65535, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(journal, 65535, PacketIdDurability.BATCHED)) {
       store.allocate(existing.getDeliveryKey(), 42);
       store.allocate(later.getDeliveryKey(), 43);
     }
@@ -136,7 +139,7 @@ class SubscriptionDeliveryCleanupTest {
       existing.expired(42);
       later.expired(43);
     }
-    try (PacketIdStore store = PacketIdStore.open(journal, 65535, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(journal, 65535, PacketIdDurability.BATCHED)) {
       assertEquals(0, store.size());
     }
     controller.shutdown();
@@ -159,7 +162,7 @@ class SubscriptionDeliveryCleanupTest {
     DestinationSubscription second = subscription(null, state(), "sensor/second");
     first.setDeliveryStateCoordinator(coordinator);
     second.setDeliveryStateCoordinator(coordinator);
-    try (PacketIdStore store = PacketIdStore.open(journal, 65535, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(journal, 65535, PacketIdDurability.BATCHED)) {
       store.allocate(first.getDeliveryKey(), 41);
       store.allocate(second.getDeliveryKey(), 42);
       store.allocate(first.getDeliveryKey(), 43);
@@ -186,7 +189,7 @@ class SubscriptionDeliveryCleanupTest {
           Thread.currentThread().interrupt();
           throw new java.io.IOException(error);
         }
-        return PacketIdStore.open(journal, 65535, PacketIdStore.Durability.BATCHED);
+        return PacketIdStore.open(journal, 65535, PacketIdDurability.BATCHED);
       }, connection));
       assertTrue(opening.await(5, java.util.concurrent.TimeUnit.SECONDS));
       a = workers.submit(() -> first.completeMessage(43));
@@ -199,7 +202,7 @@ class SubscriptionDeliveryCleanupTest {
       verify(connection).deliveryRetired(first.getDeliveryKey(), 43);
       verify(connection).deliveryRetired(second.getDeliveryKey(), 44);
       coordinator.close(live);
-      try (PacketIdStore recovered = PacketIdStore.open(journal, 65535, PacketIdStore.Durability.BATCHED)) {
+      try (PacketIdStore recovered = PacketIdStore.open(journal, 65535, PacketIdDurability.BATCHED)) {
         assertEquals(0, recovered.size());
       }
     } finally {
@@ -222,11 +225,11 @@ class SubscriptionDeliveryCleanupTest {
     member.setDeliveryStateCoordinator(coordinator);
     String key = member.getDeliveryKey();
     int packetId;
-    try (PacketIdStore store = PacketIdStore.open(journal, 65535, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(journal, 65535, PacketIdDurability.BATCHED)) {
       packetId = store.allocate(key, 42).packetId();
     }
     member.expired(42);
-    try (PacketIdStore recovered = PacketIdStore.open(journal, 65535, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore recovered = PacketIdStore.open(journal, 65535, PacketIdDurability.BATCHED)) {
       assertNull(recovered.getPacketId(key, 42));
       assertNull(recovered.getDelivery(packetId));
     }
@@ -285,11 +288,11 @@ class SubscriptionDeliveryCleanupTest {
       return java.util.concurrent.CompletableFuture.completedFuture(new io.mapsmessaging.engine.tasks.VoidResponse());
     });
     int packetId;
-    try (PacketIdStore store = PacketIdStore.open(journal, 65535, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(journal, 65535, PacketIdDurability.BATCHED)) {
       packetId = store.allocate(first.getDeliveryKey(), 42).packetId();
       store.setStage(packetId, 1);
     }
-    var delivery = new PacketIdStore.Delivery(first.getDeliveryKey(), 42);
+    var delivery = new PacketIdDelivery(first.getDeliveryKey(), 42);
     var completion = controller.acknowledgeRecoveredDelivery(delivery);
     assertFalse(completion.isDone());
     assertTrue(first.getMessageStateManager().hasMessage(42));
@@ -304,7 +307,7 @@ class SubscriptionDeliveryCleanupTest {
       tasks.removeFirst().taskCall();
     }
     repeated.join();
-    try (PacketIdStore store = PacketIdStore.open(journal, 65535, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(journal, 65535, PacketIdDurability.BATCHED)) {
       assertEquals(packetId, store.getPacketId(delivery.topic(), 42));
       assertEquals(1, store.getStage(packetId));
     }
@@ -352,7 +355,7 @@ class SubscriptionDeliveryCleanupTest {
     assertNull(store.getDelivery(qos1));
     assertEquals(qos2, store.getPacketId(key, 43));
     owner.close();
-    try (PacketIdStore restored = PacketIdStore.open(packetPath(owner), 32, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore restored = PacketIdStore.open(packetPath(owner), 32, PacketIdDurability.BATCHED)) {
       assertNull(restored.getDelivery(qos1));
       assertEquals(qos2, restored.getPacketId(key, 43));
       assertEquals(1, restored.getStage(qos2));

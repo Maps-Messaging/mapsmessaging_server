@@ -18,6 +18,9 @@
 
 package io.mapsmessaging.network.protocol.impl.mqtt_sn.v2_0;
 
+import io.mapsmessaging.storage.delivery.PacketIdDelivery;
+import io.mapsmessaging.storage.delivery.PacketIdDurability;
+
 import io.mapsmessaging.network.protocol.impl.mqtt_sn.v2_0.packet.MqttSn2AckCodec;
 import io.mapsmessaging.network.protocol.impl.mqtt_sn.v2_0.packet.MqttSn2FrameCodec;
 import io.mapsmessaging.network.protocol.impl.mqtt_sn.v2_0.packet.MqttSn2PacketType;
@@ -160,7 +163,7 @@ class MqttSn2OutgoingDeliveryManagerTest {
     CompletableFuture<Void> engineAck = new CompletableFuture<>();
     CompletableFuture<ByteBuffer> response = manager.acknowledgeAfterBrokerAck(new MqttSn2AckCodec.Ack(MqttSn2PacketType.PUBREC, id, null), 1001,
         delivery -> {
-          assertEquals(new PacketIdStore.Delivery("subscription", 41), delivery);
+          assertEquals(new PacketIdDelivery("subscription", 41), delivery);
           try { assertEquals(1, store.getStage(id)); } catch (java.io.IOException failure) { throw new AssertionError(failure); }
           return engineAck;
         });
@@ -253,14 +256,14 @@ class MqttSn2OutgoingDeliveryManagerTest {
   void restartPreservesOriginalWireQosWhenSubscriptionDowngradesToZero() throws Exception {
     Path file = directory.resolve("mqtt-sn2-original-qos.journal");
     int id;
-    try (PacketIdStore store = PacketIdStore.open(file, 65535, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 65535, PacketIdDurability.BATCHED)) {
       MqttSn2OutgoingDeliveryManager original = new MqttSn2OutgoingDeliveryManager();
       original.attach(store);
       id = publish(original.enqueue("subscription", 41, "sensor/one", new byte[]{1}, 2, false, null, 1000)).packetIdentifier();
       assertEquals(2, store.getQos(id));
       store.compact();
     }
-    try (PacketIdStore store = PacketIdStore.open(file, 65535, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 65535, PacketIdDurability.BATCHED)) {
       MqttSn2OutgoingDeliveryManager restored = new MqttSn2OutgoingDeliveryManager();
       restored.attach(store);
       assertEquals(2, restored.getOriginalQos("subscription", 41));
@@ -411,7 +414,7 @@ class MqttSn2OutgoingDeliveryManagerTest {
   void serverRestartWhileAwaitingPubcompReplaysPubrelAndCleansMappingOnAck() throws Exception {
     Path file = directory.resolve("mqtt-sn2-packets.journal");
     int id;
-    try (PacketIdStore store = PacketIdStore.open(file, 65535, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 65535, PacketIdDurability.BATCHED)) {
       MqttSn2OutgoingDeliveryManager original = new MqttSn2OutgoingDeliveryManager(100, 3);
       original.attach(store);
       id = publish(original.enqueue("subscription", 41, "sensor/one", new byte[]{1}, 2, false, null, 1000)).packetIdentifier();
@@ -420,7 +423,7 @@ class MqttSn2OutgoingDeliveryManagerTest {
       store.compact();
     }
     AtomicInteger completed = new AtomicInteger();
-    try (PacketIdStore store = PacketIdStore.open(file, 65535, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 65535, PacketIdDurability.BATCHED)) {
       MqttSn2OutgoingDeliveryManager restored = new MqttSn2OutgoingDeliveryManager(100, 3);
       restored.attach(store);
       ByteBuffer frame = restored.enqueue("subscription", 41, "sensor/one", new byte[]{1}, 2, false, completed::incrementAndGet, 2000);
@@ -434,7 +437,7 @@ class MqttSn2OutgoingDeliveryManagerTest {
       assertEquals(1, completed.get());
       assertEquals(0, store.size());
     }
-    try (PacketIdStore store = PacketIdStore.open(file, 65535, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 65535, PacketIdDurability.BATCHED)) {
       assertEquals(0, store.size());
     }
   }

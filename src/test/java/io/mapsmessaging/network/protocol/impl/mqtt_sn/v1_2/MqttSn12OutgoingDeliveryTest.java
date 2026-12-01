@@ -4,6 +4,9 @@
  */
 package io.mapsmessaging.network.protocol.impl.mqtt_sn.v1_2;
 
+import io.mapsmessaging.storage.delivery.PacketIdDelivery;
+import io.mapsmessaging.storage.delivery.PacketIdDurability;
+
 import io.mapsmessaging.api.MessageEvent;
 import io.mapsmessaging.api.Session;
 import io.mapsmessaging.api.SessionManager;
@@ -72,7 +75,7 @@ class MqttSn12OutgoingDeliveryTest {
   void reconnectAndRestartPreserveIdentifierAndDupUntilAck() throws Exception {
     Path file = directory.resolve("mqtt-sn.packet-ids");
     int id;
-    try (PacketIdStore store = PacketIdStore.open(file, 65535, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 65535, PacketIdDurability.BATCHED)) {
       Fixture f = fixture(store, QualityOfService.AT_LEAST_ONCE);
       f.pipeline.queue(f.event);
       Publish first = (Publish) f.frames.getFirst();
@@ -86,7 +89,7 @@ class MqttSn12OutgoingDeliveryTest {
       assertTrue(((Publish) reconnected.frames.getFirst()).dup());
       reconnected.manager.close();
     }
-    try (PacketIdStore store = PacketIdStore.open(file, 65535, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 65535, PacketIdDurability.BATCHED)) {
       Fixture restarted = fixture(store, QualityOfService.AT_LEAST_ONCE);
       restarted.pipeline.queue(restarted.event);
       Publish retry = (Publish) restarted.frames.getFirst();
@@ -96,7 +99,7 @@ class MqttSn12OutgoingDeliveryTest {
       verify(restarted.subscription).ackReceived(41L);
       assertEquals(0, store.size());
     }
-    try (PacketIdStore store = PacketIdStore.open(file, 65535, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 65535, PacketIdDurability.BATCHED)) {
       assertTrue(store.outstanding().isEmpty());
     }
   }
@@ -105,7 +108,7 @@ class MqttSn12OutgoingDeliveryTest {
   void qosTwoKeepsInterestThroughPubCompAndRestartsWithPubRel() throws Exception {
     Path file = directory.resolve("qos-two.packet-ids");
     int id;
-    try (PacketIdStore store = PacketIdStore.open(file, 65535, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 65535, PacketIdDurability.BATCHED)) {
       Fixture f = fixture(store, QualityOfService.EXACTLY_ONCE);
       f.pipeline.queue(f.event);
       id = ((Publish) f.frames.getFirst()).getMessageId();
@@ -116,7 +119,7 @@ class MqttSn12OutgoingDeliveryTest {
       assertNull(new PubRecListener().handlePacket(new PubRec(id), null, null, f.protocol, f.engine));
       f.manager.close();
     }
-    try (PacketIdStore store = PacketIdStore.open(file, 65535, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 65535, PacketIdDurability.BATCHED)) {
       Fixture f = fixture(store, QualityOfService.AT_MOST_ONCE);
       f.pipeline.queue(f.event);
       PubRel resumed = assertInstanceOf(PubRel.class, f.frames.getFirst());
@@ -260,7 +263,7 @@ class MqttSn12OutgoingDeliveryTest {
       when(session.isClosed()).thenReturn(true);
       when(session.getPacketIdStore()).thenReturn(store);
       java.util.concurrent.CompletableFuture<Void> engineAck = new java.util.concurrent.CompletableFuture<>();
-      when(session.ackRecoveredDelivery(new PacketIdStore.Delivery("mqtt-sn-topic", 41L))).thenReturn(engineAck);
+      when(session.ackRecoveredDelivery(new PacketIdDelivery("mqtt-sn-topic", 41L))).thenReturn(engineAck);
       protocol.setSession(session);
       protocol.getPacketIdManager().bindStore(store);
       protocol.resumeSession(session);
@@ -292,7 +295,7 @@ class MqttSn12OutgoingDeliveryTest {
       try {
         protocol.resumeSession(session);
         assertTrue(protocol.frames.isEmpty());
-        verify(session).ackRecoveredDelivery(new PacketIdStore.Delivery("mqtt-sn-topic", 41L));
+        verify(session).ackRecoveredDelivery(new PacketIdDelivery("mqtt-sn-topic", 41L));
         engineAck.complete(null);
         assertEquals(identifier, assertInstanceOf(PubRel.class, protocol.frames.getFirst()).getMessageId());
         assertEquals(1, store.getStage(identifier));
@@ -495,7 +498,7 @@ class MqttSn12OutgoingDeliveryTest {
           assertTrue(protocol.frames.isEmpty(), "A retired ACK must not send PUBREL for the reused identifier");
           assertFalse(protocol.isEngineAckPending(identifier));
           assertFalse(protocol.consumeReconciledDelivery(identifier));
-          assertEquals(new PacketIdStore.Delivery("replacement", 42L), store.getDelivery(replacement));
+          assertEquals(new PacketIdDelivery("replacement", 42L), store.getDelivery(replacement));
           if (restored) verify(session).resumeState();
         } finally {
           when(session.isClosed()).thenReturn(true);
@@ -521,9 +524,9 @@ class MqttSn12OutgoingDeliveryTest {
       protocol.getPacketIdManager().bindStore(store);
       try {
         protocol.resumeSession(session);
-        var captured = org.mockito.ArgumentCaptor.forClass(PacketIdStore.Delivery.class);
+        var captured = org.mockito.ArgumentCaptor.forClass(PacketIdDelivery.class);
         verify(session).ackRecoveredDelivery(captured.capture());
-        PacketIdStore.Delivery retired = captured.getValue();
+        PacketIdDelivery retired = captured.getValue();
         int retiredId = store.getPacketId(retired.topic(), retired.messageId());
         store.clearDeliveries(retired.topic());
         protocol.getPacketIdManager().retireDelivery(retired.topic(), retired.messageId());
@@ -560,7 +563,7 @@ class MqttSn12OutgoingDeliveryTest {
         protocol.getPacketIdManager().retireDelivery("mqtt-sn-topic", 41L);
         assertEquals(identifier, protocol.getPacketIdManager().nextPacketIdentifier(events.subscription, 42L, 2));
         new PubRecListener().handlePacket(new PubRec(identifier), session, null, protocol, protocol.stateEngine);
-        verify(session).ackRecoveredDelivery(new PacketIdStore.Delivery("mqtt-sn-topic", 42L));
+        verify(session).ackRecoveredDelivery(new PacketIdDelivery("mqtt-sn-topic", 42L));
         retiredAck.complete(null);
         assertTrue(protocol.frames.isEmpty());
         assertTrue(protocol.isEngineAckPending(identifier));

@@ -85,7 +85,7 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
   private final PacketListenerFactory5 packetListenerFactory;
   @Getter
   private final PacketIdManager packetIdManager;
-  private record PubRelGate(io.mapsmessaging.storage.delivery.PacketIdStore.Delivery delivery,
+  private record PubRelGate(io.mapsmessaging.storage.delivery.PacketIdDelivery delivery,
                             java.util.concurrent.CompletableFuture<Void> future, java.util.concurrent.atomic.AtomicBoolean ready) {}
   private final java.util.Map<Integer, PubRelGate> pubRelAcknowledgements = new java.util.concurrent.ConcurrentHashMap<>();
   @Getter
@@ -344,7 +344,7 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
     if (!isDeliverySessionActive(activeSession)) {
       return java.util.concurrent.CompletableFuture.failedFuture(new IOException("Delivery session is closed"));
     }
-    io.mapsmessaging.storage.delivery.PacketIdStore.Delivery delivery = packetIdManager.getDelivery(packetId);
+    io.mapsmessaging.storage.delivery.PacketIdDelivery delivery = packetIdManager.getDelivery(packetId);
     if (delivery == null) {
       return java.util.concurrent.CompletableFuture.completedFuture(null);
     }

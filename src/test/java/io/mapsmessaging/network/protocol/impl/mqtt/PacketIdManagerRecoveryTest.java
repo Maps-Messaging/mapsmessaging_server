@@ -19,6 +19,8 @@
 
 package io.mapsmessaging.network.protocol.impl.mqtt;
 
+import io.mapsmessaging.storage.delivery.PacketIdDurability;
+
 import io.mapsmessaging.api.SubscribedEventManager;
 import io.mapsmessaging.engine.destination.subscription.SubscriptionContext;
 import io.mapsmessaging.storage.delivery.PacketIdStore;
@@ -54,12 +56,12 @@ class PacketIdManagerRecoveryTest {
 
   @Test void restart_preserves_id_and_pubrel_stage_after_engine_interest_completed() throws Exception {
     Path file = directory.resolve("delivery"); int packetId;
-    try (PacketIdStore store = PacketIdStore.open(file, 5, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 5, PacketIdDurability.BATCHED)) {
       PacketIdManager manager = new PacketIdManager(5); manager.bindStore(store);
       packetId = manager.nextPacketIdentifier(subscription("a"), 7);
       manager.markAwaitingPubComp(packetId);
     }
-    try (PacketIdStore store = PacketIdStore.open(file, 5, PacketIdStore.Durability.BATCHED)) {
+    try (PacketIdStore store = PacketIdStore.open(file, 5, PacketIdDurability.BATCHED)) {
       PacketIdManager manager = new PacketIdManager(5); manager.bindStore(store);
       assertEquals(java.util.List.of(packetId), manager.getAwaitingPubCompPacketIds());
       assertNull(manager.receivedPacket(packetId).getSubscription());

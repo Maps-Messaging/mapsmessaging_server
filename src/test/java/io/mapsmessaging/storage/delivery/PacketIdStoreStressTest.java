@@ -36,20 +36,20 @@ class PacketIdStoreStressTest {
   }
 
   @Test void batched_journal_handles_parallel_topics_flush_and_compaction_then_recovers() throws Exception {
-    persistentChurn(PacketIdStore.Durability.BATCHED, 5000, true);
+    persistentChurn(PacketIdDurability.BATCHED, 5000, true);
   }
 
   @Test void synchronous_journal_handles_parallel_topics_then_recovers() throws Exception {
-    persistentChurn(PacketIdStore.Durability.SYNC, 100, false);
+    persistentChurn(PacketIdDurability.SYNC, 100, false);
   }
 
   @Test void simultaneous_same_delivery_allocations_create_exactly_one_mapping() throws Exception {
     try (PacketIdStore store = PacketIdStore.open(directory.resolve("shared"), CAPACITY,
-        PacketIdStore.Durability.BATCHED); var executor = Executors.newFixedThreadPool(THREADS)) {
+        PacketIdDurability.BATCHED); var executor = Executors.newFixedThreadPool(THREADS)) {
       for (int round = 0; round < 128; round++) {
         final long messageId = round;
         CyclicBarrier barrier = new CyclicBarrier(THREADS);
-        var tasks = new ArrayList<Callable<PacketIdStore.Allocation>>();
+        var tasks = new ArrayList<Callable<PacketIdAllocation>>();
         for (int worker = 0; worker < THREADS; worker++) {
           tasks.add(() -> { barrier.await(5, TimeUnit.SECONDS); return store.allocate("same/topic", messageId); });
         }
@@ -69,7 +69,7 @@ class PacketIdStoreStressTest {
       store.flush();
     }
     try (PacketIdStore recovered = PacketIdStore.open(directory.resolve("shared"), CAPACITY,
-        PacketIdStore.Durability.BATCHED)) { assertEquals(0, recovered.size()); }
+        PacketIdDurability.BATCHED)) { assertEquals(0, recovered.size()); }
   }
 
   @Test void concurrent_full_capacity_allocations_have_unique_ids_and_fail_without_overwriting() throws Exception {
@@ -81,7 +81,7 @@ class PacketIdStoreStressTest {
       }
       var ids = new HashSet<Integer>();
       for (var future : executor.invokeAll(tasks, 10, TimeUnit.SECONDS)) assertTrue(ids.add(future.get()));
-      Map<Integer, PacketIdStore.Delivery> before = store.outstanding();
+      Map<Integer, PacketIdDelivery> before = store.outstanding();
       var failures = new ArrayList<Callable<Boolean>>();
       for (int index = 0; index < THREADS; index++) {
         final long messageId = CAPACITY + index;
@@ -92,9 +92,9 @@ class PacketIdStoreStressTest {
     }
   }
 
-  private void persistentChurn(PacketIdStore.Durability durability, int iterations, boolean maintenance) throws Exception {
+  private void persistentChurn(PacketIdDurability durability, int iterations, boolean maintenance) throws Exception {
     Path file = directory.resolve(durability.name());
-    Map<Integer, PacketIdStore.Delivery> expected;
+    Map<Integer, PacketIdDelivery> expected;
     long historyBytes;
     try (PacketIdStore store = PacketIdStore.open(file, CAPACITY, durability)) {
       churn(store, iterations, maintenance);
@@ -143,7 +143,7 @@ class PacketIdStoreStressTest {
               }
               assertTrue(allocation.packetId() > 0 && allocation.packetId() <= CAPACITY);
               assertEquals(allocation.packetId(), store.getPacketId(topic, messageId));
-              assertEquals(new PacketIdStore.Delivery(topic, messageId), store.getDelivery(allocation.packetId()));
+              assertEquals(new PacketIdDelivery(topic, messageId), store.getDelivery(allocation.packetId()));
               var duplicate = store.allocate(topic, messageId);
               assertTrue(duplicate.existing());
               assertEquals(allocation.packetId(), duplicate.packetId());

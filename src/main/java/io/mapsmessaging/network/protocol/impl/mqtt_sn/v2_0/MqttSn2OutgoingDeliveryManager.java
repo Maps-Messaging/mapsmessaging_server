@@ -18,6 +18,9 @@
 
 package io.mapsmessaging.network.protocol.impl.mqtt_sn.v2_0;
 
+import io.mapsmessaging.storage.delivery.PacketIdDelivery;
+import io.mapsmessaging.storage.delivery.PacketIdAllocation;
+
 import io.mapsmessaging.network.protocol.impl.mqtt_sn.v2_0.packet.MqttSn2AckCodec;
 import io.mapsmessaging.network.protocol.impl.mqtt_sn.v2_0.packet.MqttSn2PacketType;
 import io.mapsmessaging.network.protocol.impl.mqtt_sn.v2_0.packet.MqttSn2PublishCodec;
@@ -53,10 +56,10 @@ public final class MqttSn2OutgoingDeliveryManager {
   private static final int DEFAULT_MAXIMUM_RETRIES = 3;
 
   private final Deque<Delivery> pending = new ArrayDeque<>();
-  private final Map<PacketIdStore.Delivery, Delivery> recovered = new LinkedHashMap<>();
-  private final Set<PacketIdStore.Delivery> brokerAcknowledged = new HashSet<>();
-  private final Set<PacketIdStore.Delivery> restoredIdentities = new HashSet<>();
-  private final Set<PacketIdStore.Delivery> completedRecovered = new HashSet<>();
+  private final Map<PacketIdDelivery, Delivery> recovered = new LinkedHashMap<>();
+  private final Set<PacketIdDelivery> brokerAcknowledged = new HashSet<>();
+  private final Set<PacketIdDelivery> restoredIdentities = new HashSet<>();
+  private final Set<PacketIdDelivery> completedRecovered = new HashSet<>();
   private final long retryIntervalMillis;
   private final int maximumRetries;
   private PacketIdStore packetIds = PacketIdStore.memory(65535);
@@ -112,9 +115,9 @@ public final class MqttSn2OutgoingDeliveryManager {
     brokerAcknowledged.clear();
     restoredIdentities.clear();
     completedRecovered.clear();
-    for (Map.Entry<Integer, PacketIdStore.Delivery> entry : store.outstanding().entrySet()) {
+    for (Map.Entry<Integer, PacketIdDelivery> entry : store.outstanding().entrySet()) {
       if (store.getStage(entry.getKey()) == 1) {
-        PacketIdStore.Delivery identity = entry.getValue();
+        PacketIdDelivery identity = entry.getValue();
         restoredIdentities.add(identity);
         recovered.put(identity, new Delivery(identity.topic(), identity.messageId(), "", new byte[0], 2, false, null));
       }
@@ -127,12 +130,12 @@ public final class MqttSn2OutgoingDeliveryManager {
   }
 
   /** Restored broker interests must finish their engine ACK before any PUBREL leaves this connection. */
-  public CompletableFuture<ByteBuffer> recoverAfterBrokerAck(Function<PacketIdStore.Delivery, CompletableFuture<Void>> acknowledge, long now) throws IOException {
+  public CompletableFuture<ByteBuffer> recoverAfterBrokerAck(Function<PacketIdDelivery, CompletableFuture<Void>> acknowledge, long now) throws IOException {
     java.util.List<CompletableFuture<Void>> completions = new java.util.ArrayList<>();
     long generation;
     synchronized (this) {
       generation = connectionGeneration;
-      for (PacketIdStore.Delivery delivery : restoredIdentities) completions.add(acknowledge.apply(delivery));
+      for (PacketIdDelivery delivery : restoredIdentities) completions.add(acknowledge.apply(delivery));
     }
     CompletableFuture<ByteBuffer> barrier = CompletableFuture.allOf(completions.toArray(CompletableFuture[]::new)).thenApply(ignored -> {
       synchronized (this) {
@@ -154,8 +157,8 @@ public final class MqttSn2OutgoingDeliveryManager {
 
   /** Normal QoS2 delivery uses the same engine ACK barrier after persisting its PUBREL stage. */
   public CompletableFuture<ByteBuffer> acknowledgeAfterBrokerAck(MqttSn2AckCodec.Ack ack, long now,
-      Function<PacketIdStore.Delivery, CompletableFuture<Void>> acknowledge) throws IOException {
-    PacketIdStore.Delivery identity;
+      Function<PacketIdDelivery, CompletableFuture<Void>> acknowledge) throws IOException {
+    PacketIdDelivery identity;
     long generation;
     CompletableFuture<ByteBuffer> barrier;
     synchronized (this) {
@@ -223,7 +226,7 @@ public final class MqttSn2OutgoingDeliveryManager {
 
   /** QoS changes on resubscription do not abandon an already acknowledged QoS2 PUBLISH. */
   public synchronized boolean bindRecoveredCompletion(String subscriptionKey, long messageId, Runnable completion) {
-    PacketIdStore.Delivery identity = new PacketIdStore.Delivery(subscriptionKey, messageId);
+    PacketIdDelivery identity = new PacketIdDelivery(subscriptionKey, messageId);
     if (completedRecovered.remove(identity)) {
       restoredIdentities.remove(identity);
       if (!brokerAcknowledged.remove(identity) && completion != null) completion.run();
@@ -267,8 +270,8 @@ public final class MqttSn2OutgoingDeliveryManager {
     if (messageId != null && packetIds.getPacketId(subscriptionKey, messageId) != null) {
       return null;
     }
-    Set<PacketIdStore.Delivery> live = new HashSet<>(packetIds.outstanding().values());
-    java.util.function.Predicate<PacketIdStore.Delivery> matches = delivery -> delivery.topic().equals(subscriptionKey)
+    Set<PacketIdDelivery> live = new HashSet<>(packetIds.outstanding().values());
+    java.util.function.Predicate<PacketIdDelivery> matches = delivery -> delivery.topic().equals(subscriptionKey)
         && (messageId == null || delivery.messageId() == messageId) && !live.contains(delivery);
     pending.removeIf(delivery -> matches.test(identity(delivery)));
     recovered.keySet().removeIf(matches);
@@ -297,7 +300,7 @@ public final class MqttSn2OutgoingDeliveryManager {
     }
     Delivery delivery = new Delivery(Objects.requireNonNull(subscriptionKey, "subscriptionKey"), messageId, Objects.requireNonNull(topic, "topic"),
         Objects.requireNonNull(payload, "payload"), qos, retain, completion);
-    PacketIdStore.Delivery identity = identity(delivery);
+    PacketIdDelivery identity = identity(delivery);
     if (completedRecovered.remove(identity)) {
       restoredIdentities.remove(identity);
       if (!brokerAcknowledged.remove(identity) && completion != null) completion.run();
@@ -393,7 +396,7 @@ public final class MqttSn2OutgoingDeliveryManager {
 
   private ByteBuffer startNext(long now) throws IOException {
     if (!recovered.isEmpty()) {
-      Map.Entry<PacketIdStore.Delivery, Delivery> first = recovered.entrySet().iterator().next();
+      Map.Entry<PacketIdDelivery, Delivery> first = recovered.entrySet().iterator().next();
       ByteBuffer frame = start(first.getValue(), now);
       recovered.remove(first.getKey());
       return frame;
@@ -408,7 +411,7 @@ public final class MqttSn2OutgoingDeliveryManager {
   }
 
   private ByteBuffer start(Delivery delivery, long now) throws IOException {
-    PacketIdStore.Allocation allocation = packetIds.allocate(delivery.subscriptionKey(), delivery.messageId());
+    PacketIdAllocation allocation = packetIds.allocate(delivery.subscriptionKey(), delivery.messageId());
     int savedStage = packetIds.getStage(allocation.packetId());
     int originalQos = packetIds.getQos(allocation.packetId());
     if (originalQos == 0) packetIds.setQos(allocation.packetId(), delivery.qos());
@@ -424,7 +427,7 @@ public final class MqttSn2OutgoingDeliveryManager {
     Runnable completion = inFlight.delivery.completion();
     packetIds.clear(inFlight.packetIdentifier);
     packetIds.flush();
-    PacketIdStore.Delivery identity = identity(inFlight.delivery);
+    PacketIdDelivery identity = identity(inFlight.delivery);
     if (restoredIdentities.contains(identity)) {
       if (completion == null) completedRecovered.add(identity);
       else restoredIdentities.remove(identity);
@@ -433,8 +436,8 @@ public final class MqttSn2OutgoingDeliveryManager {
     return completion;
   }
 
-  private static PacketIdStore.Delivery identity(Delivery delivery) {
-    return new PacketIdStore.Delivery(delivery.subscriptionKey(), delivery.messageId());
+  private static PacketIdDelivery identity(Delivery delivery) {
+    return new PacketIdDelivery(delivery.subscriptionKey(), delivery.messageId());
   }
 
   private static ByteBuffer encodePublish(Delivery delivery, int packetIdentifier, boolean duplicate) {

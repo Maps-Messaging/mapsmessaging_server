@@ -88,7 +88,7 @@ public class SessionImpl {
     return packetIdStore;
   }
 
-  public java.util.concurrent.CompletableFuture<Void> ackRecoveredDelivery(io.mapsmessaging.storage.delivery.PacketIdStore.Delivery delivery) {
+  public java.util.concurrent.CompletableFuture<Void> ackRecoveredDelivery(io.mapsmessaging.storage.delivery.PacketIdDelivery delivery) {
     return subscriptionManager.acknowledgeRecoveredDelivery(delivery);
   }
 

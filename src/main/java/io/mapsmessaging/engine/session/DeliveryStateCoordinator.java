@@ -19,6 +19,9 @@
 
 package io.mapsmessaging.engine.session;
 
+import io.mapsmessaging.storage.delivery.PacketIdDelivery;
+import io.mapsmessaging.storage.delivery.PacketIdDurability;
+
 import io.mapsmessaging.storage.delivery.PacketIdStore;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -88,7 +91,7 @@ public final class DeliveryStateCoordinator {
 
   public void retireAll(String key) throws IOException {
     ClientConnection connection;
-    List<PacketIdStore.Delivery> retired = new ArrayList<>();
+    List<PacketIdDelivery> retired = new ArrayList<>();
     synchronized (this) {
       PacketIdStore store = liveStore;
       boolean temporary = store == null;
@@ -96,11 +99,11 @@ public final class DeliveryStateCoordinator {
         if (path == null || !Files.isRegularFile(path)) {
           return;
         }
-        store = PacketIdStore.open(path, maximum, PacketIdStore.Durability.BATCHED);
+        store = PacketIdStore.open(path, maximum, PacketIdDurability.BATCHED);
       }
       try {
         synchronized (store) {
-          for (PacketIdStore.Delivery delivery : store.outstanding().values()) {
+          for (PacketIdDelivery delivery : store.outstanding().values()) {
             if (delivery.topic().equals(key)) {
               retired.add(delivery);
             }
@@ -117,7 +120,7 @@ public final class DeliveryStateCoordinator {
       }
     }
     if (connection != null) {
-      for (PacketIdStore.Delivery delivery : retired) {
+      for (PacketIdDelivery delivery : retired) {
         connection.deliveryRetired(delivery.topic(), delivery.messageId());
       }
     }
@@ -130,7 +133,7 @@ public final class DeliveryStateCoordinator {
       if (path == null || !Files.isRegularFile(path)) {
         return false;
       }
-      store = PacketIdStore.open(path, maximum, PacketIdStore.Durability.BATCHED);
+      store = PacketIdStore.open(path, maximum, PacketIdDurability.BATCHED);
     }
     try {
       boolean changed = messageId == null ? store.clearDeliveries(key) > 0 : store.clearPendingDelivery(key, messageId);

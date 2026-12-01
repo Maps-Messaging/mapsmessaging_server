@@ -33,14 +33,14 @@ final class PacketIdJournal implements AutoCloseable {
   private long recordCount;
   private final Path file;
   private final int maximum;
-  private final PacketIdStore.Durability durability;
+  private final PacketIdDurability durability;
   private FileChannel channel;
   private FileChannel owner;
   private FileLock lock;
   private FileLock dataLock;
   private IOException failure;
 
-  PacketIdJournal(Path file, int maximum, PacketIdStore.Durability durability) throws IOException {
+  PacketIdJournal(Path file, int maximum, PacketIdDurability durability) throws IOException {
     this.file = file.toAbsolutePath().normalize();
     if (Files.isSymbolicLink(this.file)) {
       throw new IOException("Symbolic-link delivery journals are unsupported");
@@ -84,7 +84,7 @@ final class PacketIdJournal implements AutoCloseable {
     }
   }
 
-  void recover(Map<Integer, PacketIdStore.Delivery> byPacket, Map<PacketIdStore.Delivery, Integer> byDelivery, Map<Integer, Integer> stages, Map<Integer, Integer> qosLevels) throws IOException {
+  void recover(Map<Integer, PacketIdDelivery> byPacket, Map<PacketIdDelivery, Integer> byDelivery, Map<Integer, Integer> stages, Map<Integer, Integer> qosLevels) throws IOException {
     channel.position(0);
     if (channel.size() < HEADER_SIZE) {
       throw new IOException("Truncated packet identifier header");
@@ -120,15 +120,15 @@ final class PacketIdJournal implements AutoCloseable {
     channel.position(channel.size());
   }
 
-  private void apply(ByteBuffer record, Map<Integer, PacketIdStore.Delivery> byPacket,
-      Map<PacketIdStore.Delivery, Integer> byDelivery, Map<Integer, Integer> stages, Map<Integer, Integer> qosLevels) throws IOException {
+  private void apply(ByteBuffer record, Map<Integer, PacketIdDelivery> byPacket,
+      Map<PacketIdDelivery, Integer> byDelivery, Map<Integer, Integer> stages, Map<Integer, Integer> qosLevels) throws IOException {
     int type = record.get() & 0xff;
     int packetId = record.getInt();
     if (packetId < 1 || packetId > maximum) {
       throw new IOException("Invalid persisted packet identifier");
     }
     if (type == CLEAR && record.limit() == 9) {
-      PacketIdStore.Delivery removed = byPacket.remove(packetId);
+      PacketIdDelivery removed = byPacket.remove(packetId);
       if (removed == null) {
         throw new IOException("Completion without allocation");
       }
@@ -163,7 +163,7 @@ final class PacketIdJournal implements AutoCloseable {
       } catch (CharacterCodingException error) {
         throw new IOException("Invalid persisted topic encoding", error);
       }
-      PacketIdStore.Delivery delivery = new PacketIdStore.Delivery(decoded, messageId);
+      PacketIdDelivery delivery = new PacketIdDelivery(decoded, messageId);
       if (byPacket.containsKey(packetId) || byDelivery.containsKey(delivery)) {
         throw new IOException("Duplicate outstanding delivery");
       }
@@ -172,7 +172,7 @@ final class PacketIdJournal implements AutoCloseable {
     } else { throw new IOException("Invalid delivery record type/size"); }
   }
 
-  void allocate(int packetId, PacketIdStore.Delivery delivery) throws IOException {
+  void allocate(int packetId, PacketIdDelivery delivery) throws IOException {
     append(allocation(packetId, delivery));
   }
 
@@ -205,7 +205,7 @@ final class PacketIdJournal implements AutoCloseable {
     return record;
   }
 
-  private ByteBuffer allocation(int packetId, PacketIdStore.Delivery delivery) {
+  private ByteBuffer allocation(int packetId, PacketIdDelivery delivery) {
     byte[] topic = delivery.topic().getBytes(StandardCharsets.UTF_8);
     ByteBuffer record = ByteBuffer.allocate(21 + topic.length);
     record.put((byte) ALLOCATE).putInt(packetId).putLong(delivery.messageId()).putInt(topic.length).put(topic);
@@ -223,7 +223,7 @@ final class PacketIdJournal implements AutoCloseable {
     try {
       writeRecord(channel, record);
       recordCount++;
-      if (durability == PacketIdStore.Durability.SYNC) channel.force(false);
+      if (durability == PacketIdDurability.SYNC) channel.force(false);
     } catch (IOException error) {
       failure = error;
       throw error;
@@ -253,13 +253,13 @@ final class PacketIdJournal implements AutoCloseable {
     }
   }
 
-  void compact(Map<Integer, PacketIdStore.Delivery> outstanding, Map<Integer, Integer> stages, Map<Integer, Integer> qosLevels) throws IOException {
+  void compact(Map<Integer, PacketIdDelivery> outstanding, Map<Integer, Integer> stages, Map<Integer, Integer> qosLevels) throws IOException {
     ensureUsable();
     Path temporary = file.resolveSibling(file.getFileName() + "." + UUID.randomUUID() + ".tmp");
     try {
       try (FileChannel replacement = FileChannel.open(temporary, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
         writeFully(replacement, header());
-        for (Map.Entry<Integer, PacketIdStore.Delivery> entry : outstanding.entrySet()) {
+        for (Map.Entry<Integer, PacketIdDelivery> entry : outstanding.entrySet()) {
           writeRecord(replacement, allocation(entry.getKey(), entry.getValue()));
           Integer qos = qosLevels.get(entry.getKey());
           if (qos != null) writeRecord(replacement, qosUpdate(entry.getKey(), qos));
