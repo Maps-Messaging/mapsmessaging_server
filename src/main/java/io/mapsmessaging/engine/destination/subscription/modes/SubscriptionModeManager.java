@@ -138,8 +138,8 @@ public abstract class SubscriptionModeManager {
     return CompletableFuture.allOf(tasks.toArray(CompletableFuture[]::new)).handle((ignored, failure) -> {
       // Preserve failed destinations for retry; never delete successfully closed members twice.
       for (LifecycleResult result : completed) {
-        if (result.future.isDone() && !result.future.isCompletedExceptionally() && !result.future.isCancelled()) {
-          result.remove.run();
+        if (result.future().isDone() && !result.future().isCompletedExceptionally() && !result.future().isCancelled()) {
+          result.remove().run();
         }
       }
       if (failure != null) {
@@ -147,9 +147,6 @@ public abstract class SubscriptionModeManager {
       }
       return null;
     });
-  }
-
-  private record LifecycleResult(CompletableFuture<Void> future, Runnable remove) {
   }
 
   private static void closeSubscription(Subscription subscription, boolean closeOnly) throws IOException {
@@ -382,9 +379,6 @@ public abstract class SubscriptionModeManager {
       sharedSubscriptions.clear();
       return all;
     }
-  }
-
-  private record SubscriptionEntry(DestinationImpl destination, String sharedKey, Subscription subscription) {
   }
 
   private List<SubscriptionEntry> snapshotEntries() {
