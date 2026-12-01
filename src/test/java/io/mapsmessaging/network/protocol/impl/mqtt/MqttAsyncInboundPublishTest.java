@@ -186,6 +186,7 @@ class MqttAsyncInboundPublishTest {
         return null;
       }).when(endpoint).executeOnSelector(any(Runnable.class));
       when(session.getName()).thenReturn("client");
+      when(session.getInboundPreparation(anyInt())).thenReturn(null);
       when(session.findDestination(anyString(), eq(DestinationType.TOPIC)))
           .thenReturn(CompletableFuture.completedFuture(destination));
       when(destination.storeMessageAsync(any())).thenReturn(completion);
