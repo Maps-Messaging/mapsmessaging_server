@@ -157,6 +157,35 @@ class MqttAsyncInboundPublishTest {
     assertEquals(StatusCode.RECEIVE_MAXIMUM_EXCEEDED, disconnect.getDisconnectReason());
   }
 
+  @Test
+  void mqtt5ReceiveMaximumIncludesSessionOwnedQos2Transactions() throws Exception {
+    Fixture fixture = new Fixture(true);
+    when(fixture.session.getPendingInboundTransactions()).thenReturn(10);
+
+    Disconnect5 disconnect = assertInstanceOf(Disconnect5.class,
+        fixture.publish(QualityOfService.EXACTLY_ONCE, 11));
+    assertEquals(StatusCode.RECEIVE_MAXIMUM_EXCEEDED, disconnect.getDisconnectReason());
+    verify(fixture.session, never()).prepareInboundTransaction(anyInt(), any(), any());
+  }
+
+  @Test
+  void mqtt5DuplicateQos2AtReceiveMaximumDoesNotReserveAnotherSlot() throws Exception {
+    Fixture fixture = new Fixture(true);
+    CompletableFuture<io.mapsmessaging.engine.session.PreparedMessageHandle> prepared =
+        new CompletableFuture<>();
+    when(fixture.session.getPendingInboundTransactions()).thenReturn(10);
+    when(fixture.session.hasInboundTransaction(9)).thenReturn(true);
+    when(fixture.session.ownsInboundTransactions()).thenReturn(true);
+    doReturn(prepared).when(fixture.session).getInboundPreparation(9);
+
+    assertNull(fixture.publish(QualityOfService.EXACTLY_ONCE, 9));
+    assertTrue(fixture.frames.isEmpty());
+    prepared.complete(new io.mapsmessaging.engine.session.PreparedMessageHandle(fixture.destination, 1L << 40));
+    fixture.drain();
+    assertInstanceOf(PubRec5.class, fixture.frames.getFirst());
+    verify(fixture.session, never()).prepareInboundTransaction(anyInt(), any(), any());
+  }
+
   private static final class Fixture {
     private final EndPoint endpoint = mock(EndPoint.class);
     private final Session session = mock(Session.class);

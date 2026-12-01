@@ -284,6 +284,10 @@ public class Session {
     clientTransactions.remove(transaction.getTransactionId());
   }
 
+  public int getPendingInboundTransactions() {
+    return sessionImpl.getInboundTransactionState().size();
+  }
+
   public boolean hasInboundTransaction(int packetId) {
     return sessionImpl.getInboundTransactionState().contains(sessionImpl, packetId);
   }

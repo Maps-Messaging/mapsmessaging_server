@@ -27,8 +27,6 @@ import io.mapsmessaging.network.protocol.impl.mqtt5.MQTT5Protocol;
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.MQTTPacket5;
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.PubComp5;
 
-import java.util.List;
-
 public class PubCompListener5 extends PacketListener5 {
 
   @Override
@@ -46,9 +44,6 @@ public class PubCompListener5 extends PacketListener5 {
     manager.completePacketId(pubComp.getPacketIdentifier());
     ((MQTT5Protocol) protocol).completePubRel(pubComp.getPacketIdentifier());
 
-    long id = pubComp.getPacketIdentifier();
-    List<Long> outstanding = ((MQTT5Protocol) protocol).getClientOutstanding();
-    outstanding.remove(id);
     return null;
   }
 }

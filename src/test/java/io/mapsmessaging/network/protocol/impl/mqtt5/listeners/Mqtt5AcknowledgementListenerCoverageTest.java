@@ -253,11 +253,8 @@ class Mqtt5AcknowledgementListenerCoverageTest {
 
   @ParameterizedTest
   @MethodSource("packetIdentifiers")
-  void pubCompCompletesPacketAndRemovesClientOutstandingId(int packetId) {
+  void pubCompCompletesOutboundPacketWithoutChangingInboundState(int packetId) {
     ListenerFixture fixture = fixture();
-    io.mapsmessaging.utilities.collections.NaturalOrderedLongList outstanding =
-        mock(io.mapsmessaging.utilities.collections.NaturalOrderedLongList.class);
-    when(fixture.protocol.getClientOutstanding()).thenReturn(outstanding);
 
     MQTTPacket5 response = new PubCompListener5().handlePacket(
         new PubComp5(packetId),
@@ -267,7 +264,7 @@ class Mqtt5AcknowledgementListenerCoverageTest {
 
     assertNull(response);
     verify(fixture.packetIdManager).completePacketId(packetId);
-    verify(outstanding).remove((long) packetId);
+    verifyNoInteractions(fixture.session);
   }
 
   @ParameterizedTest

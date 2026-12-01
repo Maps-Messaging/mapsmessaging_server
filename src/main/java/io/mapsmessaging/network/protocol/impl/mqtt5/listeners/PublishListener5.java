@@ -44,7 +44,6 @@ import java.io.IOException;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -133,9 +132,8 @@ public class PublishListener5 extends PacketListener5 {
       response = new PubRec5(publish.getPacketId());
     }
     if (response != null) {
-      List<Long> outstanding = ((MQTT5Protocol) protocol).getClientOutstanding();
-      int pending = outstanding.size() + ((MQTT5Protocol) protocol).getPendingInboundQos1();
-      boolean duplicate = response instanceof PubRec5 && (outstanding.contains((long) publish.getPacketId()) || session.hasInboundTransaction(publish.getPacketId()));
+      int pending = session.getPendingInboundTransactions() + ((MQTT5Protocol) protocol).getPendingInboundQos1();
+      boolean duplicate = response instanceof PubRec5 && session.hasInboundTransaction(publish.getPacketId());
       if (!duplicate && pending >= ((MQTT5Protocol) protocol).getServerReceiveMaximum()) {
         logger.log(ServerLogMessages.MQTT5_EXCEED_MAXIMUM, pending, ((MQTT5Protocol) protocol).getServerReceiveMaximum());
         ((MQTT5Protocol) protocol).setClosing(true);
@@ -148,11 +146,6 @@ public class PublishListener5 extends PacketListener5 {
           }
         }, 100, TimeUnit.MILLISECONDS));
         return disconnect5;
-      }
-      if (publish.getQos().equals(QualityOfService.EXACTLY_ONCE)) {
-        if (!outstanding.contains((long) publish.getPacketId())) {
-          outstanding.add((long) publish.getPacketId());
-        }
       }
     }
 

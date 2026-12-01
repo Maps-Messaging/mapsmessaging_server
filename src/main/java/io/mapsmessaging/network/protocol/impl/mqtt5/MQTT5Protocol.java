@@ -51,9 +51,6 @@ import io.mapsmessaging.network.protocol.impl.mqtt5.listeners.PacketListenerFact
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.*;
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.*;
 import io.mapsmessaging.selector.operators.ParserExecutor;
-import io.mapsmessaging.utilities.collections.NaturalOrderedLongList;
-import io.mapsmessaging.utilities.collections.bitset.BitSetFactory;
-import io.mapsmessaging.utilities.collections.bitset.BitSetFactoryImpl;
 import io.mapsmessaging.utilities.filtering.NamespaceFilters;
 import io.mapsmessaging.utilities.threads.SimpleTaskScheduler;
 import lombok.Getter;
@@ -88,8 +85,6 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
   private record PubRelGate(io.mapsmessaging.storage.delivery.PacketIdDelivery delivery,
                             java.util.concurrent.CompletableFuture<Void> future, java.util.concurrent.atomic.AtomicBoolean ready) {}
   private final java.util.Map<Integer, PubRelGate> pubRelAcknowledgements = new java.util.concurrent.ConcurrentHashMap<>();
-  @Getter
-  private final NaturalOrderedLongList clientOutstanding;
   @Getter
   private final TopicAliasMapping clientTopicAliasMapping;
   @Getter
@@ -162,8 +157,6 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
     closed = false;
     packetIdManager = new PacketIdManager();
     remoteSubscriptionTracker = new RemoteSubscriptionTracker(packetIdManager);
-    BitSetFactory bitsetFactory = new BitSetFactoryImpl(DefaultConstants.BITSET_BLOCK_SIZE);
-    clientOutstanding = new NaturalOrderedLongList(0, bitsetFactory);
     SaslConfigDTO saslConfig = endPoint.getConfig().getSaslConfig();
     if( saslConfig!= null){
       authenticationContext = new AuthenticationContext(saslConfig.getMechanism(), saslConfig.getRealmName(), getName(), endPoint.getConfig());
