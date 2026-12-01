@@ -4,10 +4,7 @@ import io.mapsmessaging.api.Destination;
 import io.mapsmessaging.api.message.Message;
 
 import java.io.IOException;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 import java.util.concurrent.CompletableFuture;
 
 /**
@@ -318,18 +315,12 @@ public final class InboundTransactionState {
       CompletableFuture<Void> commit =
           activeCommits.get(entry.getKey());
 
-      if (commit != null) {
-        cleanup.add(commit);
-      } else {
-        cleanup.add(
-            preparation.handle((handle, failure) -> handle)
-                .thenCompose(handle -> {
-                  if (handle == null) {
-                    return CompletableFuture.completedFuture(null);
-                  }
-                  return handle.abort();
-                }));
-      }
+      cleanup.add(Objects.requireNonNullElseGet(commit, () -> preparation.handle((handle, failure) -> handle).thenCompose(handle -> {
+        if (handle == null) {
+          return CompletableFuture.completedFuture(null);
+        }
+        return handle.abort();
+      })));
     }
 
     CompletableFuture.allOf(cleanup.toArray(CompletableFuture[]::new))
