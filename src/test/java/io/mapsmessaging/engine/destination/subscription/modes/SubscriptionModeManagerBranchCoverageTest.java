@@ -12,6 +12,11 @@ import io.mapsmessaging.engine.tasks.Response;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -74,6 +79,78 @@ class SubscriptionModeManagerBranchCoverageTest {
     manager.hibernate();
     verify(first, times(2)).hibernate();
     verify(second).hibernate();
+  }
+
+  @Test
+  void concurrentDestinationMutationsPreserveEverySubscription() throws Exception {
+    TestManager manager = new TestManager();
+    int workers = 8;
+    int count = 64;
+    List<DestinationImpl> destinations = new ArrayList<>();
+    List<Subscription> subscriptions = new ArrayList<>();
+    for (int i = 0; i < workers * count; i++) {
+      destinations.add(mock(DestinationImpl.class));
+      subscriptions.add(mock(Subscription.class));
+    }
+    try (java.util.concurrent.ExecutorService executor = Executors.newFixedThreadPool(workers)) {
+      for (int round = 0; round < 20; round++) {
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<?>> tasks = new ArrayList<>();
+        for (int worker = 0; worker < workers; worker++) {
+          int offset = worker * count;
+          tasks.add(executor.submit(() -> {
+            start.await();
+            for (int i = offset; i < offset + count; i++) {
+              manager.add(subscriptions.get(i), destinations.get(i));
+              assertSame(subscriptions.get(i), manager.get(destinations.get(i)));
+            }
+            return null;
+          }));
+        }
+        start.countDown();
+        for (Future<?> task : tasks) {
+          task.get(10, TimeUnit.SECONDS);
+        }
+        assertEquals(workers * count, manager.getDetails().size());
+        tasks.clear();
+        CountDownLatch removeStart = new CountDownLatch(1);
+        for (int worker = 0; worker < workers; worker++) {
+          int offset = worker * count;
+          tasks.add(executor.submit(() -> {
+            removeStart.await();
+            for (int i = offset; i < offset + count; i++) {
+              assertSame(subscriptions.get(i), manager.remove(destinations.get(i)));
+            }
+            return null;
+          }));
+        }
+        removeStart.countDown();
+        for (Future<?> task : tasks) {
+          task.get(10, TimeUnit.SECONDS);
+        }
+        assertTrue(manager.getDetails().isEmpty());
+      }
+    }
+  }
+
+  @Test
+  void closeDoesNotHoldIndexLockWhileDeletingSubscription() throws Exception {
+    TestManager manager = new TestManager();
+    DestinationImpl firstDestination = mock(DestinationImpl.class);
+    DestinationImpl secondDestination = mock(DestinationImpl.class);
+    Subscription first = mock(Subscription.class);
+    Subscription second = mock(Subscription.class);
+    manager.add(first, firstDestination);
+    try (java.util.concurrent.ExecutorService executor = Executors.newSingleThreadExecutor()) {
+      doAnswer(invocation -> {
+        Future<?> task = executor.submit(() -> manager.add(second, secondDestination));
+        task.get(5, TimeUnit.SECONDS);
+        return null;
+      }).when(first).delete();
+      manager.close(false);
+      assertNull(manager.get(firstDestination));
+      assertSame(second, manager.get(secondDestination));
+    }
   }
 
   private static final class TestManager extends SubscriptionModeManager {

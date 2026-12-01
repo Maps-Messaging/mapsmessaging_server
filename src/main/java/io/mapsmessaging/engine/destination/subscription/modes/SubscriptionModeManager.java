@@ -52,7 +52,8 @@ public abstract class SubscriptionModeManager {
 
   @Getter
   protected final DestinationMode mode;
-  protected final Map<DestinationImpl, Subscription> activeSubscriptions;
+  private final Object subscriptionLock = new Object();
+  private final Map<DestinationImpl, Subscription> activeSubscriptions;
   private final Map<DestinationImpl, Map<String, Subscription>> sharedSubscriptions;
 
   protected Logger logger;
@@ -80,13 +81,11 @@ public abstract class SubscriptionModeManager {
   }
 
   public void shutdown(){
-    closeSubscriptions(activeSubscriptions, true);
-    closeSharedSubscriptions(true);
+    closeSubscriptions(drainSubscriptions(), true);
   }
 
   public void close(boolean closeOnly) {
-    closeSubscriptions(activeSubscriptions, closeOnly);
-    closeSharedSubscriptions(closeOnly);
+    closeSubscriptions(drainSubscriptions(), closeOnly);
   }
 
   public SubscribedEventManager wake(SessionImpl sessionImpl, DestinationImpl destination) {
@@ -105,14 +104,9 @@ public abstract class SubscriptionModeManager {
   }
 
   public void hibernateSubscription(String subscriptionId) {
-    for (Map.Entry<DestinationImpl, Subscription> entry : activeSubscriptions.entrySet()) {
-      if (entry.getKey().getFullyQualifiedNamespace().equals(subscriptionId)) {
-        entry.getValue().hibernate();
-      }
-    }
-    for (Map.Entry<DestinationImpl, Map<String, Subscription>> entry : sharedSubscriptions.entrySet()) {
-      if (entry.getKey().getFullyQualifiedNamespace().equals(subscriptionId)) {
-        entry.getValue().values().forEach(Subscription::hibernate);
+    for (SubscriptionEntry entry : snapshotEntries()) {
+      if (entry.destination().getFullyQualifiedNamespace().equals(subscriptionId)) {
+        entry.subscription().hibernate();
       }
     }
   }
@@ -126,13 +120,8 @@ public abstract class SubscriptionModeManager {
   /** Execute each subscription's hibernation in its owning destination's serial domain. */
   public CompletableFuture<Void> hibernateAsync() {
     List<CompletableFuture<Void>> tasks = new ArrayList<>();
-    for (Map.Entry<DestinationImpl, Subscription> entry : activeSubscriptions.entrySet()) {
-      tasks.add(submitLifecycle(entry.getKey(), entry.getValue()::hibernate));
-    }
-    for (Map.Entry<DestinationImpl, Map<String, Subscription>> entry : sharedSubscriptions.entrySet()) {
-      for (Subscription subscription : entry.getValue().values()) {
-        tasks.add(submitLifecycle(entry.getKey(), subscription::hibernate));
-      }
+    for (SubscriptionEntry entry : snapshotEntries()) {
+      tasks.add(submitLifecycle(entry.destination(), entry.subscription()::hibernate));
     }
     return CompletableFuture.allOf(tasks.toArray(CompletableFuture[]::new));
   }
@@ -141,27 +130,10 @@ public abstract class SubscriptionModeManager {
   public CompletableFuture<Void> closeAsync(boolean closeOnly) {
     List<CompletableFuture<Void>> tasks = new ArrayList<>();
     List<LifecycleResult> completed = new ArrayList<>();
-    for (Map.Entry<DestinationImpl, Subscription> entry : activeSubscriptions.entrySet()) {
-      DestinationImpl destination = entry.getKey();
-      Subscription subscription = entry.getValue();
-      CompletableFuture<Void> task = submitLifecycle(destination, () -> closeSubscription(subscription, closeOnly));
+    for (SubscriptionEntry entry : snapshotEntries()) {
+      CompletableFuture<Void> task = submitLifecycle(entry.destination(), () -> closeSubscription(entry.subscription(), closeOnly));
       tasks.add(task);
-      completed.add(new LifecycleResult(task, () -> activeSubscriptions.remove(destination, subscription)));
-    }
-    for (Map.Entry<DestinationImpl, Map<String, Subscription>> entry : sharedSubscriptions.entrySet()) {
-      DestinationImpl destination = entry.getKey();
-      for (Map.Entry<String, Subscription> member : entry.getValue().entrySet()) {
-        String key = member.getKey();
-        Subscription subscription = member.getValue();
-        CompletableFuture<Void> task = submitLifecycle(destination, () -> closeSubscription(subscription, closeOnly));
-        tasks.add(task);
-        completed.add(new LifecycleResult(task, () -> {
-          Map<String, Subscription> group = sharedSubscriptions.get(destination);
-          if (group != null && group.remove(key, subscription) && group.isEmpty()) {
-            sharedSubscriptions.remove(destination);
-          }
-        }));
-      }
+      completed.add(new LifecycleResult(task, () -> removeClosedEntry(entry)));
     }
     return CompletableFuture.allOf(tasks.toArray(CompletableFuture[]::new)).handle((ignored, failure) -> {
       // Preserve failed destinations for retry; never delete successfully closed members twice.
@@ -270,7 +242,7 @@ public abstract class SubscriptionModeManager {
   }
 
   public void deleted(DestinationImpl destinationImpl, Map<String, DestinationSet> subscriptions) {
-    if (activeSubscriptions.containsKey(destinationImpl) || sharedSubscriptions.containsKey(destinationImpl)) {
+    if (containsDestination(destinationImpl)) {
       //
       // Create a list of destination sets that have this destination in its mapping
       //
@@ -287,8 +259,10 @@ public abstract class SubscriptionModeManager {
           clearStructure(destinationImpl, destinationSet, subscriptions);
         }
       }
-      activeSubscriptions.remove(destinationImpl);
-      sharedSubscriptions.remove(destinationImpl);
+      synchronized (subscriptionLock) {
+        activeSubscriptions.remove(destinationImpl);
+        sharedSubscriptions.remove(destinationImpl);
+      }
     }
   }
 
@@ -332,60 +306,114 @@ public abstract class SubscriptionModeManager {
 
   public void add(Subscription subscription, DestinationImpl destinationImpl) {
     SubscriptionContext context = subscription.getContext();
-    if (context != null && context.isSharedSubscription()) {
-      sharedSubscriptions.computeIfAbsent(destinationImpl, ignored -> new LinkedHashMap<>())
-          .put(sharedKey(context), subscription);
-    } else {
-      activeSubscriptions.put(destinationImpl, subscription);
+    String key = context != null && context.isSharedSubscription() ? sharedKey(context) : null;
+    synchronized (subscriptionLock) {
+      if (key != null) {
+        sharedSubscriptions.computeIfAbsent(destinationImpl, ignored -> new LinkedHashMap<>()).put(key, subscription);
+      } else {
+        activeSubscriptions.put(destinationImpl, subscription);
+      }
     }
   }
 
   public Subscription get(DestinationImpl destination) {
-    return activeSubscriptions.get(destination);
+    synchronized (subscriptionLock) {
+      return activeSubscriptions.get(destination);
+    }
   }
 
   public Subscription get(DestinationImpl destination, SubscriptionContext context) {
     if (!context.isSharedSubscription()) {
       return get(destination);
     }
-    Map<String, Subscription> members = sharedSubscriptions.get(destination);
-    return members == null ? null : members.get(sharedKey(context));
+    String key = sharedKey(context);
+    synchronized (subscriptionLock) {
+      Map<String, Subscription> members = sharedSubscriptions.get(destination);
+      return members == null ? null : members.get(key);
+    }
   }
 
   public Subscription remove(DestinationImpl destination) {
-    return activeSubscriptions.remove(destination);
+    synchronized (subscriptionLock) {
+      return activeSubscriptions.remove(destination);
+    }
   }
 
   public Subscription remove(DestinationImpl destination, SubscriptionContext context) {
     if (!context.isSharedSubscription()) {
       return remove(destination);
     }
-    Map<String, Subscription> members = sharedSubscriptions.get(destination);
-    if (members == null) {
-      return null;
+    String key = sharedKey(context);
+    synchronized (subscriptionLock) {
+      Map<String, Subscription> members = sharedSubscriptions.get(destination);
+      if (members == null) {
+        return null;
+      }
+      Subscription removed = members.remove(key);
+      if (members.isEmpty()) {
+        sharedSubscriptions.remove(destination);
+      }
+      return removed;
     }
-    Subscription removed = members.remove(sharedKey(context));
-    if (members.isEmpty()) {
-      sharedSubscriptions.remove(destination);
-    }
-    return removed;
   }
 
   private String sharedKey(SubscriptionContext context) {
     return context.getKey() + "\u0000" + Objects.toString(context.getSelector(), "");
   }
 
-  private List<Subscription> allSubscriptions() {
-    List<Subscription> all = new ArrayList<>(activeSubscriptions.values());
-    sharedSubscriptions.values().forEach(group -> all.addAll(group.values()));
-    return all;
+  private boolean containsDestination(DestinationImpl destination) {
+    synchronized (subscriptionLock) {
+      return activeSubscriptions.containsKey(destination) || sharedSubscriptions.containsKey(destination);
+    }
   }
 
-  private void closeSharedSubscriptions(boolean closeOnly) {
-    for (Map<String, Subscription> group : sharedSubscriptions.values()) {
-      closeSubscriptions(group, closeOnly);
+  private List<Subscription> allSubscriptions() {
+    synchronized (subscriptionLock) {
+      List<Subscription> all = new ArrayList<>(activeSubscriptions.values());
+      sharedSubscriptions.values().forEach(group -> all.addAll(group.values()));
+      return all;
     }
-    sharedSubscriptions.clear();
+  }
+
+  private List<Subscription> drainSubscriptions() {
+    synchronized (subscriptionLock) {
+      List<Subscription> all = allSubscriptions();
+      activeSubscriptions.clear();
+      sharedSubscriptions.clear();
+      return all;
+    }
+  }
+
+  private record SubscriptionEntry(DestinationImpl destination, String sharedKey, Subscription subscription) {
+  }
+
+  private List<SubscriptionEntry> snapshotEntries() {
+    synchronized (subscriptionLock) {
+      List<SubscriptionEntry> entries = new ArrayList<>();
+      activeSubscriptions.forEach((destination, subscription) -> entries.add(new SubscriptionEntry(destination, null, subscription)));
+      sharedSubscriptions.forEach((destination, group) ->
+          group.forEach((key, subscription) -> entries.add(new SubscriptionEntry(destination, key, subscription))));
+      return entries;
+    }
+  }
+
+  private void removeClosedEntry(SubscriptionEntry entry) {
+    synchronized (subscriptionLock) {
+      if (entry.sharedKey() == null) {
+        activeSubscriptions.remove(entry.destination(), entry.subscription());
+      } else {
+        Map<String, Subscription> group = sharedSubscriptions.get(entry.destination());
+        if (group != null && group.remove(entry.sharedKey(), entry.subscription()) && group.isEmpty()) {
+          sharedSubscriptions.remove(entry.destination());
+        }
+      }
+    }
+  }
+
+  private List<Subscription> snapshotActiveSubscriptions() {
+    synchronized (subscriptionLock) {
+      return new ArrayList<>(activeSubscriptions.values());
+    }
   }
 
   protected abstract UnsubscribeTask createUnsubscribeTask( SubscriptionController controller, DestinationImpl destination, DestinationSet destinationSet, AtomicLong counter);
@@ -414,9 +442,7 @@ public abstract class SubscriptionModeManager {
     }
   }
 
-  private void closeSubscriptions(Map<?, Subscription> subscriptions, boolean close){
-    List<Subscription> closeList = new ArrayList<>(subscriptions.values());
-    subscriptions.clear();
+  private void closeSubscriptions(List<Subscription> closeList, boolean close){
     for (Subscription subscription : closeList) {
       try {
         if (close) {
@@ -433,7 +459,7 @@ public abstract class SubscriptionModeManager {
 
   public List<SubscriptionStateDTO> getDetails() {
     List<SubscriptionStateDTO> states = new ArrayList<>();
-    for(Subscription subscription : activeSubscriptions.values()){
+    for(Subscription subscription : snapshotActiveSubscriptions()){
       states.add(subscription.getState());
     }
     return states;
