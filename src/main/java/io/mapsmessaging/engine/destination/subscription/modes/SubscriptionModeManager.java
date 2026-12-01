@@ -27,7 +27,6 @@ import io.mapsmessaging.engine.destination.DestinationImpl;
 import io.mapsmessaging.engine.destination.subscription.Subscription;
 import io.mapsmessaging.engine.destination.subscription.SubscriptionContext;
 import io.mapsmessaging.engine.destination.subscription.SubscriptionController;
-import io.mapsmessaging.engine.destination.subscription.impl.DestinationSubscription;
 import io.mapsmessaging.engine.destination.subscription.set.DestinationSet;
 import io.mapsmessaging.engine.destination.subscription.tasks.UnsubscribeTask;
 import io.mapsmessaging.engine.session.SessionImpl;
@@ -37,6 +36,7 @@ import io.mapsmessaging.engine.tasks.Response;
 import io.mapsmessaging.engine.tasks.SubscriptionResponse;
 import io.mapsmessaging.logging.Logger;
 import io.mapsmessaging.logging.ServerLogMessages;
+import io.mapsmessaging.storage.delivery.PacketIdStore;
 import lombok.Getter;
 
 import java.io.IOException;
@@ -51,7 +51,7 @@ import java.util.concurrent.atomic.AtomicLong;
 public abstract class SubscriptionModeManager {
 
   @Getter
-  protected final DestinationMode mode;
+  private final DestinationMode mode;
   private final Object subscriptionLock = new Object();
   private final Map<DestinationImpl, Subscription> activeSubscriptions;
   private final Map<DestinationImpl, Map<String, Subscription>> sharedSubscriptions;
@@ -70,8 +70,7 @@ public abstract class SubscriptionModeManager {
     }
   }
 
-  public java.util.concurrent.CompletableFuture<Void> acknowledgeRecoveredDelivery(
-      io.mapsmessaging.storage.delivery.PacketIdStore.Delivery delivery) {
+  public java.util.concurrent.CompletableFuture<Void> acknowledgeRecoveredDelivery(PacketIdStore.Delivery delivery) {
     for (Subscription subscription : allSubscriptions()) {
       if (!subscription.isContextEmpty() && subscription.getDeliveryKey().equals(delivery.topic())) {
         return subscription.acknowledgeRecoveredDelivery(delivery.messageId());

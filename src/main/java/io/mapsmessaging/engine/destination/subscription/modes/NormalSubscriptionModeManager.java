@@ -49,7 +49,7 @@ public class NormalSubscriptionModeManager extends SubscriptionModeManager {
   @Override
   protected String adjustUnsubscribeId(String id) {
     if(!id.startsWith("$")){
-      id = mode.getNamespace() +id;
+      id = getMode().getNamespace() +id;
     }
     return id;
   }
