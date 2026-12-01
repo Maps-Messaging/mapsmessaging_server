@@ -69,6 +69,8 @@ import java.nio.file.Files;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Queue;
 import java.util.UUID;
 import java.util.concurrent.*;
@@ -120,6 +122,11 @@ public class DestinationImpl implements BaseDestination {
 
   private final DelayedMessageManager delayedMessageManager;
   private final TransactionalMessageManager transactionMessageManager;
+  private final List<Long> pendingTransactionalMessages =
+      new NaturalOrderedLongList(
+          0, new BitSetFactoryImpl(Constants.BITSET_BLOCK_SIZE));
+  // Guarded by pendingTransactionalMessages; entries exist only during ownership transitions.
+  private final Map<Long, CompletableFuture<Void>> transactionalTransitions = new HashMap<>();
   /**
    * -- GETTER --
    *  Returns the stats object for this destination. All metrics about this destination are maintained in this class
@@ -390,22 +397,25 @@ public class DestinationImpl implements BaseDestination {
     if (fullyQualifiedNamespace.startsWith("$SYS")) {
       return;
     }
-    List<Long> list = new NaturalOrderedLongList(0, new BitSetFactoryImpl(Constants.BITSET_BLOCK_SIZE));
-    Long retain = retainManager.current();
-    if (retain != null) {
-      list.add(retain); // we only have 1 retain event
-    }
-    list.addAll(subscriptionManager.getAll());
-    if(list.size() != resource.size()) {
-      resource.keepOnly(list);
-      Queue<Long> expired = new ArrayDeque<>();
-      for(Long subId:list){
-        if(!resource.contains(subId)){
-          expired.add(subId);
-        }
+    synchronized (pendingTransactionalMessages) {
+      List<Long> list = new NaturalOrderedLongList(0, new BitSetFactoryImpl(Constants.BITSET_BLOCK_SIZE));
+      Long retain = retainManager.current();
+      if (retain != null) {
+        list.add(retain); // we only have 1 retain event
       }
-      if (!expired.isEmpty()) {
-        expireSubscriptions(expired);
+      list.addAll(subscriptionManager.getAll());
+      list.addAll(pendingTransactionalMessages);
+      if(list.size() != resource.size()) {
+        resource.keepOnly(list);
+        Queue<Long> expired = new ArrayDeque<>();
+        for(Long subId:list){
+          if(!resource.contains(subId)){
+            expired.add(subId);
+          }
+        }
+        if (!expired.isEmpty()) {
+          expireSubscriptions(expired);
+        }
       }
     }
   }
@@ -555,10 +565,14 @@ public class DestinationImpl implements BaseDestination {
    * @return the current number of messages that are waiting a state change so they can be delivered to any subscribers
    */
   public long getPendingTransactions() {
-    if (transactionMessageManager != null) {
-      return transactionMessageManager.size();
+    long pending;
+    synchronized (pendingTransactionalMessages) {
+      pending = pendingTransactionalMessages.size();
     }
-    return 0;
+    if (transactionMessageManager != null) {
+      pending += transactionMessageManager.size();
+    }
+    return pending;
   }
 
   /**
@@ -723,6 +737,172 @@ public class DestinationImpl implements BaseDestination {
       }
     }
     return task;
+  }
+  //</editor-fold>
+
+  //<editor-fold desc="Single-message transactional publishing APIs">
+
+  /**
+   * Stores a message without making it visible to subscribers or changing retained ownership.
+   * The resource scheduler allocates the identifier and registers pending ownership before
+   * the future completes. The caller must subsequently commit or abort that identifier.
+   * Pending ownership is in memory and is not recovered on restart.
+   *
+   * @param message unbound message to prepare
+   * @return future containing the full stored identifier, or an exceptional completion on failure
+   * @throws IOException if the message is bound or the destination does not support transactions
+   */
+  public CompletableFuture<Long> prepareTransactionalMessage(@NonNull @NotNull Message message) throws IOException {
+    if (message.isBound()) {
+      throw new IOException("Message is bound to another destination, can not loop events");
+    }
+    if (transactionMessageManager == null) {
+      throw new IOException("Destination does not support transactional publishing");
+    }
+    Message prepared = applyMessageOverrides(message);
+    if (prepared.getDelayed() > 0) {
+      prepared.setDelayed(prepared.getDelayed() - System.currentTimeMillis());
+    }
+    return submitWithCompletion(() -> {
+      synchronized (pendingTransactionalMessages) {
+        if (closed) {
+          throw new IOException("Destination is closed");
+        }
+        storeMessagePayload(prepared);
+        long messageId = prepared.getIdentifier();
+        pendingTransactionalMessages.add(messageId);
+        return new LongResponse(messageId);
+      }
+    }, work -> resourceTaskQueue.submitAsync(work, PUBLISH_PRIORITY))
+        .thenApply(response -> ((LongResponse) response).getResponse());
+  }
+
+  /**
+   * Transfers a prepared message to retained, delayed or subscriber ownership without storing
+   * the payload again. Resource work precedes subscription registration; pending ownership
+   * remains in place until registration completes. Concurrent completion requests share the
+   * same transition, so a duplicate commit cannot start another publication.
+   * Callers must not block an engine scheduler waiting for the returned future.
+   *
+   * @param messageId identifier returned by preparation on this destination
+   * @return future completed after the transition, or exceptionally on failure
+   */
+  public CompletableFuture<Void> commitTransactionalMessage(long messageId) {
+    CompletableFuture<Void> completion;
+    synchronized (pendingTransactionalMessages) {
+      CompletableFuture<Void> existing = transactionalTransitions.get(messageId);
+      if (existing != null) {
+        return existing;
+      }
+      if (!pendingTransactionalMessages.contains(messageId)) {
+        return CompletableFuture.completedFuture(null);
+      }
+      completion = new CompletableFuture<>();
+      transactionalTransitions.put(messageId, completion);
+    }
+    CompletableFuture<Response> resourceCompletion = submitWithCompletion(() -> {
+      if (closed) {
+        throw new IOException("Destination is closed");
+      }
+      Message message = resource.get(messageId);
+      if (message == null) {
+        throw new IOException("Prepared message is missing: " + messageId);
+      }
+      long expiry = message.getExpiry();
+      if (expiry > 0 && expiry < System.currentTimeMillis()) {
+        resource.remove(messageId);
+        stats.expiredMessage();
+        return new LongResponse(0);
+      }
+      Long previous = message.isRetain() ? retainManager.current() : null;
+      updateRetainedMessage(message);
+      if (previous != null && !previous.equals(retainManager.current())) {
+        releaseRetainedMessage(previous);
+      }
+      return new FutureResponse(submitSubscriptionAsync(() -> {
+        stats.transactionalPublish();
+        long delayed = message.getDelayed();
+        if (delayed > 0) {
+          delayed = System.currentTimeMillis() + delayed;
+          message.setDelayed(delayed);
+          delayedMessageManager.register(delayed, message);
+        } else {
+          stats.messagePublished();
+          int count = subscriptionManager.register(message);
+          if (count == 0) {
+            stats.noInterest();
+          } else {
+            stats.messageSubscribed(count);
+          }
+        }
+        // Release pending ownership on the subscription scheduler, before the reaper
+        // can process a completion generated by the newly registered subscriptions.
+        synchronized (pendingTransactionalMessages) {
+          pendingTransactionalMessages.remove(Long.valueOf(messageId));
+        }
+        if (delayed <= 0) {
+          completionQueue.add(messageId);
+          requestReaper();
+        }
+        return new LongResponse(0);
+      }));
+    }, work -> resourceTaskQueue.submitAsync(work, PUBLISH_PRIORITY));
+    resourceCompletion.thenCompose(response -> {
+      if (response instanceof FutureResponse nested && nested.getResponse() instanceof CompletableFuture<?> future) {
+        return future.thenApply(ignored -> (Void) null);
+      }
+      return CompletableFuture.<Void>completedFuture(null);
+    }).whenComplete((ignored, failure) -> finishTransactionalTransition(messageId, completion, failure));
+    return completion;
+  }
+
+  /**
+   * Discards an uncommitted message on the resource scheduler. Repeated aborts are harmless;
+   * a transition already claimed by commit is allowed to finish without revoking ownership.
+   * Callers must abort pending messages on permanent session closure, not on a persistent
+   * session's temporary network disconnection.
+   *
+   * @param messageId identifier returned by preparation on this destination
+   * @return future completed after removal, or exceptionally on failure
+   */
+  public CompletableFuture<Void> abortTransactionalMessage(long messageId) {
+    CompletableFuture<Void> completion;
+    synchronized (pendingTransactionalMessages) {
+      CompletableFuture<Void> existing = transactionalTransitions.get(messageId);
+      if (existing != null) {
+        return existing;
+      }
+      if (!pendingTransactionalMessages.contains(messageId)) {
+        return CompletableFuture.completedFuture(null);
+      }
+      completion = new CompletableFuture<>();
+      transactionalTransitions.put(messageId, completion);
+    }
+    submitWithCompletion(() -> {
+      if (closed) {
+        throw new IOException("Destination is closed");
+      }
+      resource.remove(messageId);
+      return new LongResponse(0);
+    }, work -> resourceTaskQueue.submitAsync(work, DELETE_PRIORITY))
+        .whenComplete((ignored, failure) -> finishTransactionalTransition(messageId, completion, failure));
+    return completion;
+  }
+
+  private void finishTransactionalTransition(long messageId, CompletableFuture<Void> completion, Throwable failure) {
+    synchronized (pendingTransactionalMessages) {
+      if (failure == null) {
+        pendingTransactionalMessages.remove(Long.valueOf(messageId));
+        transactionalTransitions.remove(messageId);
+      }
+      // Keep a failed transition claimed: a partially registered publication must not
+      // be replayed or removed by a competing request. Recovery requires further handling.
+    }
+    if (failure == null) {
+      completion.complete(null);
+    } else {
+      completion.completeExceptionally(failure);
+    }
   }
   //</editor-fold>
 
@@ -934,6 +1114,11 @@ public class DestinationImpl implements BaseDestination {
    * @throws IOException If any File I/O exceptions raised during the operation
    */
   public void removeMessage(long messageId) throws IOException {
+    synchronized (pendingTransactionalMessages) {
+      if (pendingTransactionalMessages.contains(messageId)) {
+        return;
+      }
+    }
     long nano = System.nanoTime();
     QueueCleanupTrace.record(fullyQualifiedNamespace, "REMOVE-BEGIN", messageId);
     resource.remove(messageId);
@@ -955,9 +1140,19 @@ public class DestinationImpl implements BaseDestination {
    * @throws IOException If any File I/O exceptions raised during the operation
    */
   public void addMessage(Message message) throws IOException {
+    storeMessagePayload(message);
+    updateRetainedMessage(message);
+  }
+
+  private void storeMessagePayload(Message message) throws IOException {
     long nano = System.nanoTime();
     resource.add(message);
     QueueCleanupTrace.record(fullyQualifiedNamespace, "STORED", message.getIdentifier());
+    nano = (System.nanoTime() - nano) / 1000;
+    getStats().messageWriteTime(nano);
+  }
+
+  private void updateRetainedMessage(Message message) throws IOException {
     if (message.isRetain()) {
       if (message.getOpaqueData() == null || message.getOpaqueData().length == 0) {
         retainManager.replace(null);
@@ -967,9 +1162,6 @@ public class DestinationImpl implements BaseDestination {
         stats.retainedMessages(1);
       }
     }
-
-    nano = (System.nanoTime() - nano) / 1000;
-    getStats().messageWriteTime(nano);
   }
 
   public DestinationSubscription getSubscription(String subscriptionName) {
@@ -1085,6 +1277,9 @@ public class DestinationImpl implements BaseDestination {
             QueueCleanupTrace.record(fullyQualifiedNamespace, "REAPER-INTEREST", -1, "candidates", completed.toString(), "interested", interested.toString());
           }
           completed.removeAll(interested);
+          synchronized (pendingTransactionalMessages) {
+            completed.removeIf(pendingTransactionalMessages::contains);
+          }
           if (QueueCleanupTrace.isEnabled(fullyQualifiedNamespace)) {
             QueueCleanupTrace.record(fullyQualifiedNamespace, "REAPER-REMOVE", -1, completed.toString());
           }
@@ -1127,3 +1322,4 @@ public class DestinationImpl implements BaseDestination {
   }
 
 }
+

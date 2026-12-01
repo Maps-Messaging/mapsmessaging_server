@@ -55,6 +55,7 @@ public class Destination implements BaseDestination {
     this.securityContext = context;
     protectedResource = new ProtectedResource(impl.getResourceType().getName(), impl.getFullyQualifiedNamespace(), null);
   }
+
   public boolean isClosed(){
     return destinationImpl.isClosed();
   }
@@ -70,6 +71,104 @@ public class Destination implements BaseDestination {
     prepareMessage(message);
     return destinationImpl.storeMessageAsync(message);
   }
+
+  //<editor-fold desc="Single-message transactional publishing">
+
+  /**
+   * Prepares a single message for subsequent transactional publication without
+   * allocating a general-purpose transaction.
+   *
+   * The destination takes ownership of the stored message. The message remains
+   * invisible to subscribers and does not affect retained publication until
+   * explicitly committed.
+   *
+   * The caller must retain the returned message identifier and subsequently
+   * commit or abort the prepared message. Identifiers are specific to this
+   * destination.
+   *
+   * Storage is performed asynchronously by the destination resource scheduler.
+   * Callers must not synchronously wait for completion from an engine scheduler.
+   *
+   * Prepared messages are not recovered across server restarts.
+   *
+   * @param message the message to prepare
+   * @return a future containing the full 64-bit stored message identifier,
+   *         completed after storage and transactional ownership registration
+   * @throws IOException if publication authorisation or initial validation fails
+   */
+  public CompletableFuture<Long> prepareTransactionalMessage(
+      @NonNull @NotNull Message message) throws IOException {
+    if (message.isBound()) {
+      throw new IOException("Message is bound to another destination, can not loop events");
+    }
+
+    if (AuthManager.getInstance().isAuthorisationEnabled()) {
+      ProtectedResource resource = new ProtectedResource(
+          getResourceType().getName(),
+          getResourceType().getName(),
+          null);
+
+      if (!AuthManager.getInstance().canAccess(
+          securityContext.getIdentity(), ServerPermissions.PUBLISH, resource)) {
+        throw new TransactionException(
+            "You don't have permission to start transactions on this resource");
+      }
+    }
+
+    if (destinationImpl.getSchema() != null) {
+      message.setSchemaId(destinationImpl.getSchema().getUniqueId());
+    }
+
+    return destinationImpl.prepareTransactionalMessage(message);
+  }
+
+  /**
+   * Commits a previously prepared single-message transaction.
+   *
+   * The destination transfers transactional ownership to the appropriate
+   * subscription, delayed delivery or retained publication ownership.
+   * The payload is not stored again.
+   *
+   * Repeated commits must not publish the message more than once.
+   * The caller should release its transaction handle only after successful
+   * completion.
+   *
+   * The operation is asynchronous and coordinates the destination resource
+   * and subscription schedulers without synchronously waiting between them.
+   *
+   * @param messageId the identifier returned by prepareTransactionalMessage
+   * @return a future completed when the ownership transition succeeds,
+   *         or completed exceptionally if the operation fails
+   */
+  public CompletableFuture<Void> commitTransactionalMessage(long messageId) {
+    return destinationImpl.commitTransactionalMessage(messageId);
+  }
+
+  /**
+   * Aborts a previously prepared single-message transaction.
+   *
+   * Transactional ownership is released without publishing the message.
+   * The stored payload is removed when no other ownership remains.
+   *
+   * Repeated aborts are safe. Aborting an already committed message must
+   * not revoke subscriber, delayed delivery or retained ownership.
+   *
+   * Callers must abort outstanding prepared messages when their owning
+   * session is permanently closed, expired or reset. A temporary persistent
+   * session disconnection does not require an abort.
+   *
+   * The operation is asynchronous and must not be synchronously awaited
+   * from an engine scheduler.
+   *
+   * @param messageId the identifier returned by prepareTransactionalMessage
+   * @return a future completed when transactional ownership is released,
+   *         or completed exceptionally if the operation fails
+   */
+  public CompletableFuture<Void> abortTransactionalMessage(long messageId) {
+    return destinationImpl.abortTransactionalMessage(messageId);
+  }
+
+  //</editor-fold>
 
   private void prepareMessage(Message message) throws IOException {
     if(destinationImpl.getSchema() != null) {
@@ -88,7 +187,6 @@ public class Destination implements BaseDestination {
       }
       message.setSchemaId(destinationImpl.getSchema().getUniqueId());
     }
-
 
     if(message.isRetain()){
       if (!AuthManager.getInstance().canAccess(securityContext.getIdentity(), ServerPermissions.RETAIN, protectedResource)) {
@@ -123,7 +221,6 @@ public class Destination implements BaseDestination {
   public Schema getSchema(){
     return destinationImpl.getSchema();
   }
-
 
   public void updateSchema(SchemaConfig schemaConfig, Message message) throws IOException {
     destinationImpl.updateSchema(schemaConfig, message);
