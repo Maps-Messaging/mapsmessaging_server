@@ -509,6 +509,7 @@ class DestinationReaperInterleavingTest {
     private final Queue<Callable<?>> queuedTasks = new java.util.concurrent.ConcurrentLinkedQueue<>();
 
     private Fixture() throws Exception {
+      set("pendingTransactionalMessages", new java.util.ArrayList<Long>());
       set("reaperLock", new Object());
       set("reaperRetries", new ReaperRetryQueue(retryClock::get));
       set("completionQueue", completions);
