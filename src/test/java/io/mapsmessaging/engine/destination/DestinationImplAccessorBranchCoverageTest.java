@@ -67,8 +67,10 @@ class DestinationImplAccessorBranchCoverageTest {
     assertEquals(List.of("type=Destination", "name=test"), destination.getTypePath());
   }
 
-  private static DestinationImpl destination() {
-    return mock(DestinationImpl.class, CALLS_REAL_METHODS);
+  private static DestinationImpl destination() throws Exception {
+    DestinationImpl destination = mock(DestinationImpl.class, CALLS_REAL_METHODS);
+    set(destination, "pendingTransactionalMessages", new java.util.ArrayList<Long>());
+    return destination;
   }
 
   private static void set(DestinationImpl destination, String name, Object value) throws Exception {
