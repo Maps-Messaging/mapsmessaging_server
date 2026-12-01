@@ -37,6 +37,7 @@ import io.mapsmessaging.engine.destination.subscription.impl.DestinationSubscrip
 import io.mapsmessaging.engine.destination.subscription.modes.SubscriptionModeManager;
 import io.mapsmessaging.engine.destination.subscription.set.DestinationSet;
 import io.mapsmessaging.engine.destination.subscription.tasks.SubscriptionTask;
+import io.mapsmessaging.engine.session.InboundTransactionState;
 import io.mapsmessaging.engine.session.SessionContext;
 import io.mapsmessaging.engine.session.SessionImpl;
 import io.mapsmessaging.engine.session.persistence.SessionDetails;
@@ -96,6 +97,8 @@ public class SubscriptionController implements DestinationManagerListener {
   //
   private SessionImpl sessionImpl;
   private CompletableFuture<Void> hibernationCompletion;
+  @Getter
+  private final InboundTransactionState inboundTransactionState = new InboundTransactionState();
   @Getter
   private final io.mapsmessaging.engine.session.DeliveryStateCoordinator deliveryStateCoordinator =
       new io.mapsmessaging.engine.session.DeliveryStateCoordinator();
@@ -170,6 +173,7 @@ public class SubscriptionController implements DestinationManagerListener {
   }
 
   public void shutdown(){
+    closeInboundTransactions();
     logger.log(ServerLogMessages.SUBSCRIPTION_MGR_CLOSE, sessionId);
     destinationManager.removeListener(this);
     for(SubscriptionModeManager managers: subscriptionModeManager.values()){
@@ -182,6 +186,7 @@ public class SubscriptionController implements DestinationManagerListener {
   }
 
   public void close(boolean closeOnly) {
+    closeInboundTransactions();
     logger.log(ServerLogMessages.SUBSCRIPTION_MGR_CLOSE, sessionId);
     destinationManager.removeListener(this);
     for(SubscriptionModeManager managers: subscriptionModeManager.values()){
@@ -194,6 +199,14 @@ public class SubscriptionController implements DestinationManagerListener {
     }
   }
 
+  private void closeInboundTransactions() {
+    inboundTransactionState.closeAsync().whenComplete((ignored, failure) -> {
+      if (failure != null) {
+        logger.log(ServerLogMessages.SUBSCRIPTION_MGR_FAILED, sessionId, "inbound transactions", failure);
+      }
+    });
+  }
+
   /** Complete destination-serialized termination before releasing controller-owned structures. */
   public CompletableFuture<Void> closeAsync(boolean closeOnly) {
     logger.log(ServerLogMessages.SUBSCRIPTION_MGR_CLOSE, sessionId);
@@ -202,6 +215,7 @@ public class SubscriptionController implements DestinationManagerListener {
     // Do not submit from the session scheduler, or cleanup could occupy its only worker.
     return CompletableFuture.supplyAsync(() -> {
       List<CompletableFuture<Void>> tasks = new ArrayList<>();
+      tasks.add(inboundTransactionState.closeAsync());
       for (SubscriptionModeManager manager : subscriptionModeManager.values()) {
         tasks.add(manager.closeAsync(closeOnly));
       }
@@ -225,6 +239,7 @@ public class SubscriptionController implements DestinationManagerListener {
       return CompletableFuture.completedFuture(null);
     }
     SessionImpl owner = sessionImpl;
+    inboundTransactionState.detach(owner);
     sessionImpl = null;
     CompletableFuture<Void> completion = CompletableFuture.supplyAsync(() -> {
       List<CompletableFuture<Void>> tasks = new ArrayList<>();
@@ -238,6 +253,7 @@ public class SubscriptionController implements DestinationManagerListener {
       if (failure != null) {
         synchronized (SubscriptionController.this) {
           if (hibernationCompletion == completion) {
+            inboundTransactionState.attach(owner);
             sessionImpl = owner;
             hibernationCompletion = null;
           }
@@ -337,8 +353,9 @@ public class SubscriptionController implements DestinationManagerListener {
     }
   }
 
-  public void hibernateAll() {
+  public synchronized void hibernateAll() {
     if (sessionImpl != null) {
+      inboundTransactionState.detach(sessionImpl);
       sessionImpl = null;
       for(SubscriptionModeManager managers: subscriptionModeManager.values()){
         managers.hibernate();
@@ -346,11 +363,12 @@ public class SubscriptionController implements DestinationManagerListener {
     }
   }
 
-  public void wake(SessionImpl sessionImpl) {
+  public synchronized void wake(SessionImpl sessionImpl) {
     if (schedule != null) {
       schedule.cancel(false);
     }
     if (this.sessionImpl == null) {
+      inboundTransactionState.attach(sessionImpl);
       this.sessionImpl = sessionImpl;
       hibernationCompletion = null;
       identity = sessionImpl.getSecurityContext().getIdentity();

@@ -206,6 +206,10 @@ public class SessionImpl {
     }
   }
 
+  public InboundTransactionState getInboundTransactionState() {
+    return subscriptionManager.getInboundTransactionState();
+  }
+
   SubscriptionController getSubscriptionController() {
     return subscriptionManager;
   }

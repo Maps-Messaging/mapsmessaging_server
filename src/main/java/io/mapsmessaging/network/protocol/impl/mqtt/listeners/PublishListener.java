@@ -83,6 +83,13 @@ public class PublishListener extends PacketListener {
 
     Publish publish = (Publish) mqttPacket;
     MQTTPacket response = getResponse(publish);
+    if (response instanceof PubRec) {
+      CompletableFuture<?> existing = session.getInboundPreparation(publish.getPacketId());
+      if (existing != null) {
+        sendPreparedResponse(existing, session, (MQTTProtocol) protocol, response, endPoint);
+        return null;
+      }
+    }
     String lookup = protocol.parseForLookup(publish.getDestinationName());
 
     if (!lookup.startsWith("$") || publish.getDestinationName().toLowerCase().startsWith(DestinationMode.SCHEMA.getNamespace())) {
@@ -149,7 +156,7 @@ public class PublishListener extends PacketListener {
           if (response != null) {
             ((MQTTProtocol) protocol).submitInboundPublish(session, () -> CompletableFuture.completedFuture(0), response);
           }
-        } else if (response != null && session.getTransaction(session.getName() + "_" + publish.getPacketId()) != null) {
+        } else if (response != null && session.hasInboundTransaction(publish.getPacketId())) {
           logger.log(ServerLogMessages.MQTT_DUPLICATE_EVENT_RECEIVED, publish.getPacketId());
           ((MQTTProtocol) protocol).submitInboundPublish(session, () -> CompletableFuture.completedFuture(0), response);
         } else {
@@ -158,26 +165,28 @@ public class PublishListener extends PacketListener {
       }
       return;
     }
-    future.thenApply(destination -> {
-      if (destination != null) {
-        try {
-          processTransactionalMessage(message, publish, protocol, session, destination, lookup);
-          if (response != null) {
-            ((MQTTProtocol) protocol).writeFrame(response);
-          }
-        } catch (IOException e) {
-          logger.log(ServerLogMessages.MQTT_PUBLISH_STORE_FAILED, e);
-          try {
-            endPoint.close();
-          } catch (IOException ioException) {
-            // Ignore we are in an error state
-          }
-          future.completeExceptionally(new MalformedException("[MQTT-3.3.5-2]"));
-        }
+    Destination destination = future.get();
+    if (destination != null) {
+      Message accepted = filterMessage(message, protocol, lookup);
+      CompletableFuture<?> preparation = accepted == null
+          ? CompletableFuture.completedFuture(null)
+          : session.prepareInboundTransaction(publish.getPacketId(), destination, accepted);
+      sendPreparedResponse(preparation, session, (MQTTProtocol) protocol, response, endPoint);
+    }
+  }
+
+  private void sendPreparedResponse(CompletableFuture<?> preparation, Session session,
+      MQTTProtocol protocol, MQTTPacket response, EndPoint endPoint) {
+    preparation.whenComplete((ignored, failure) -> {
+      if (!protocol.isDeliverySessionActive(session) || !session.ownsInboundTransactions()) {
+        return;
       }
-      return destination;
+      if (failure != null) {
+        handleStoreFailure(endPoint, new IOException("Unable to prepare inbound publication", failure));
+      } else if (response != null) {
+        protocol.writeFrame(response);
+      }
     });
-    future.get();
   }
 
 
@@ -201,20 +210,6 @@ public class PublishListener extends PacketListener {
       message = analyser.ingest(message);
     }
     return message;
-  }
-
-  private void processTransactionalMessage(Message message, Publish publish, Protocol protocol, Session session, Destination destination, String topicName) throws IOException {
-    message = filterMessage(message, protocol, topicName);
-    if (message == null) return;
-    Transaction transaction = null;
-    try {
-      transaction = session.startTransaction(session.getName() + "_" + publish.getPacketId());
-    } catch (TransactionException e) {
-      logger.log(ServerLogMessages.MQTT_DUPLICATE_EVENT_RECEIVED, publish.getPacketId());
-    }
-    if (transaction != null) {
-      transaction.add(destination, message);
-    }
   }
 
   private void handleStoreFailure(EndPoint endPoint, IOException failure) {

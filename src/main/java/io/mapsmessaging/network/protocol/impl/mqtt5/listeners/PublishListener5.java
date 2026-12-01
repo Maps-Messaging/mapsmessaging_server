@@ -135,7 +135,8 @@ public class PublishListener5 extends PacketListener5 {
     if (response != null) {
       List<Long> outstanding = ((MQTT5Protocol) protocol).getClientOutstanding();
       int pending = outstanding.size() + ((MQTT5Protocol) protocol).getPendingInboundQos1();
-      if (pending >= ((MQTT5Protocol) protocol).getServerReceiveMaximum()) {
+      boolean duplicate = response instanceof PubRec5 && (outstanding.contains((long) publish.getPacketId()) || session.hasInboundTransaction(publish.getPacketId()));
+      if (!duplicate && pending >= ((MQTT5Protocol) protocol).getServerReceiveMaximum()) {
         logger.log(ServerLogMessages.MQTT5_EXCEED_MAXIMUM, pending, ((MQTT5Protocol) protocol).getServerReceiveMaximum());
         ((MQTT5Protocol) protocol).setClosing(true);
         Disconnect5 disconnect5 = new Disconnect5(StatusCode.RECEIVE_MAXIMUM_EXCEEDED);
@@ -149,7 +150,9 @@ public class PublishListener5 extends PacketListener5 {
         return disconnect5;
       }
       if (publish.getQos().equals(QualityOfService.EXACTLY_ONCE)) {
-        outstanding.add((long) publish.getPacketId());
+        if (!outstanding.contains((long) publish.getPacketId())) {
+          outstanding.add((long) publish.getPacketId());
+        }
       }
     }
 
@@ -203,6 +206,13 @@ public class PublishListener5 extends PacketListener5 {
       if (!duplicateReport.isEmpty()) {
         logger.log(ServerLogMessages.MQTT5_DUPLICATE_PROPERTIES_DETECTED, duplicateReport);
       }
+      if (response instanceof PubRec5) {
+        CompletableFuture<?> existing = session.getInboundPreparation(publish.getPacketId());
+        if (existing != null) {
+          sendPreparedResponse(existing, session, (MQTT5Protocol) protocol, response, endPoint);
+          return null;
+        }
+      }
       String lookup = protocol.parseForLookup(destinationName);
       if(lookup.startsWith("$") && !publish.getDestinationName().toLowerCase().startsWith("$schema")){
         return completeImmediateResponse((MQTT5Protocol) protocol, session, response);
@@ -226,9 +236,11 @@ public class PublishListener5 extends PacketListener5 {
           Destination destination = session.findDestination(lookup, DestinationType.TOPIC).get();
           if (destination != null) {
             if (publish.getQos().equals(QualityOfService.EXACTLY_ONCE)) {
-              sent = processTransactionalMessage(message, publish, session, destination);
+              sendPreparedResponse(session.prepareInboundTransaction(publish.getPacketId(), destination, message),
+                  session, (MQTT5Protocol) protocol, response, endPoint);
+              return null;
             } else {
-              if (response instanceof PubAck5 && session.getTransaction(session.getName() + "_" + publish.getPacketId()) != null) {
+              if (response instanceof PubAck5 && session.hasInboundTransaction(publish.getPacketId())) {
                 logger.log(ServerLogMessages.MQTT_DUPLICATE_EVENT_RECEIVED, publish.getPacketId());
                 response.setStatusCode(StatusCode.PACKET_IDENTIFIER_INUSE);
                 return completeImmediateResponse((MQTT5Protocol) protocol, session, response);
@@ -272,15 +284,21 @@ public class PublishListener5 extends PacketListener5 {
     return response;
   }
 
-  private int processTransactionalMessage(Message message, Publish5 publish, Session session, Destination destination) throws IOException {
-    Transaction transaction;
-    try {
-      transaction = session.startTransaction(session.getName() + "_" + publish.getPacketId());
-    } catch (TransactionException e) {
-      logger.log(ServerLogMessages.MQTT_DUPLICATE_EVENT_RECEIVED, publish.getPacketId());
-      return -1;
-    }
-    transaction.add(destination, message);
-    return 1;
+  private void sendPreparedResponse(CompletableFuture<?> preparation, Session session,
+      MQTT5Protocol protocol, PublishMonitorPacket5 response, EndPoint endPoint) {
+    preparation.whenComplete((ignored, failure) -> {
+      if (!protocol.isDeliverySessionActive(session) || !session.ownsInboundTransactions()) {
+        return;
+      }
+      if (failure != null) {
+        try {
+          endPoint.close();
+        } catch (IOException ignoredClose) {
+          // Already handling a failed preparation.
+        }
+      } else if (response != null) {
+        protocol.writeFrame(response);
+      }
+    });
   }
 }
