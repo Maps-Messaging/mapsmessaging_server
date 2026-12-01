@@ -6,6 +6,7 @@ package io.mapsmessaging.engine.destination.subscription.modes;
 
 import io.mapsmessaging.engine.destination.DestinationImpl;
 import io.mapsmessaging.engine.destination.subscription.Subscription;
+import io.mapsmessaging.storage.delivery.PacketIdDelivery;
 import io.mapsmessaging.storage.delivery.PacketIdStore;
 import org.junit.jupiter.api.Test;
 
@@ -26,8 +27,7 @@ class RecoveredDeliveryRoutingTest {
     CompletableFuture<Void> completion = CompletableFuture.completedFuture(null);
     when(second.acknowledgeRecoveredDelivery(42L)).thenReturn(completion);
 
-    CompletableFuture<Void> result = manager.acknowledgeRecoveredDelivery(
-        new PacketIdStore.Delivery("topic/second", 42L));
+    CompletableFuture<Void> result = manager.acknowledgeRecoveredDelivery(new PacketIdDelivery("topic/second", 42L));
 
     assertSame(completion, result);
     verify(second).acknowledgeRecoveredDelivery(42L);
@@ -40,8 +40,7 @@ class RecoveredDeliveryRoutingTest {
     Subscription first = subscription("topic/first");
     manager.add(first, mock(DestinationImpl.class));
 
-    assertNull(manager.acknowledgeRecoveredDelivery(
-        new PacketIdStore.Delivery("topic/missing", 7L)));
+    assertNull(manager.acknowledgeRecoveredDelivery(new PacketIdDelivery("topic/missing", 7L)));
     verify(first, never()).acknowledgeRecoveredDelivery(anyLong());
   }
 
@@ -52,8 +51,7 @@ class RecoveredDeliveryRoutingTest {
     when(stale.isContextEmpty()).thenReturn(true);
     manager.add(stale, mock(DestinationImpl.class));
 
-    assertNull(manager.acknowledgeRecoveredDelivery(
-        new PacketIdStore.Delivery("topic/stale", 8L)));
+    assertNull(manager.acknowledgeRecoveredDelivery(new PacketIdDelivery("topic/stale", 8L)));
     verify(stale, never()).acknowledgeRecoveredDelivery(anyLong());
   }
 
@@ -67,8 +65,7 @@ class RecoveredDeliveryRoutingTest {
     CompletableFuture<Void> completion = CompletableFuture.completedFuture(null);
     when(groupB.acknowledgeRecoveredDelivery(9L)).thenReturn(completion);
 
-    assertSame(completion, manager.acknowledgeRecoveredDelivery(
-        new PacketIdStore.Delivery("shared/group-B/topic/orders", 9L)));
+    assertSame(completion, manager.acknowledgeRecoveredDelivery(new PacketIdDelivery("shared/group-B/topic/orders", 9L)));
     verify(groupB).acknowledgeRecoveredDelivery(9L);
     verify(groupA, never()).acknowledgeRecoveredDelivery(anyLong());
   }
