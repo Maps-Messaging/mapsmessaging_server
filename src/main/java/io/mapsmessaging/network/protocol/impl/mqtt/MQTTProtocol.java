@@ -511,7 +511,7 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
     if (reconcileRecoveredDelivery(messageEvent.getSubscription(), msg.getIdentifier(), messageEvent.getCompletionTask())) {
       return;
     }
-    QualityOfService qos = subInfo.getQualityOfService();
+    QualityOfService qos = QualityOfService.getInstance(Math.min(subInfo.getQualityOfService().getLevel(), msg.getQualityOfService().getLevel()));
     Integer existingId = packetIdManager.getPacketIdentifier(messageEvent.getSubscription(), msg.getIdentifier());
     if (existingId != null && packetIdManager.getPacketQos(existingId) > 0) qos = QualityOfService.getInstance(packetIdManager.getPacketQos(existingId));
 
