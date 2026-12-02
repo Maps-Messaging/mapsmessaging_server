@@ -59,104 +59,52 @@ import java.util.concurrent.*;
 /**
  * The SessionImpl class is responsible for managing the session state, handling destination control,
  * and managing subscriptions in a messaging system.
- *
+ * <p>
  * The class provides methods for managing the lifecycle of a session, such as starting, closing, and resuming the session.
  * It also provides methods for controlling destinations, such as checking if a destination exists, finding a destination,
  * and deleting a destination.
- *
+ * <p>
  * The SessionImpl class also includes methods for managing subscriptions, such as adding and removing subscriptions,
  * as well as hibernating a subscription. It also provides methods for adding closure tasks and converting between
  * absolute and normalized destination names.
- *
+ * <p>
  * The class uses various dependencies, such as the DestinationFactory, SubscriptionController, and ClosureTaskManager,
  * to perform its operations. It also utilizes a NamespaceMap to map original and mapped destination names.
- *
+ * <p>
  * The class implements the Runnable interface and includes a KeepAliveTask inner class that sends keep-alive messages
  * to the client connection at regular intervals.
- *
+ * <p>
  * The SessionImpl class is part of a larger messaging system and is designed to be used in conjunction with other classes
  * and components to provide a complete messaging solution.
  */
 public class SessionImpl {
 
-  private io.mapsmessaging.storage.alias.TopicAliasRegistry topicAliasRegistry;
-  private io.mapsmessaging.storage.delivery.PacketIdStore packetIdStore;
   protected final DeliveryStateCoordinator deliveryStateCoordinator;
-
-  /** Returns existing delivery state without initializing storage for another protocol. */
-  public synchronized io.mapsmessaging.storage.delivery.PacketIdStore getPacketIdStore() {
-    return packetIdStore;
-  }
-
-  public java.util.concurrent.CompletableFuture<Void> ackRecoveredDelivery(io.mapsmessaging.storage.delivery.PacketIdDelivery delivery) {
-    return subscriptionManager.acknowledgeRecoveredDelivery(delivery);
-  }
-
-  /** A transport borrows this store; only the owning session releases its handles. */
-  public synchronized io.mapsmessaging.storage.delivery.PacketIdStore getOrCreatePacketIdStore(int maximum) throws IOException {
-    if (isClosed) {
-      throw new IOException("Session is closed");
-    }
-    if (packetIdStore == null) {
-      packetIdStore = deliveryStateCoordinator.attach(maximum, () -> createPacketIdStore(maximum), context.getClientConnection());
-    }
-    return packetIdStore;
-  }
-
-  protected io.mapsmessaging.storage.delivery.PacketIdStore createPacketIdStore(int maximum) throws IOException {
-    return io.mapsmessaging.storage.delivery.PacketIdStore.memory(maximum);
-  }
-
-  /** Removes discarded engine work from active or existing offline delivery state. */
-  public void clearPacketIdMapping(String key, long messageId) throws IOException {
-    deliveryStateCoordinator.retirePending(key, messageId);
-  }
-
-  /** Removes all outstanding allocations for a permanently removed subscription. */
-  public void clearPacketIdMappings(String key) throws IOException {
-    deliveryStateCoordinator.retireAll(key);
-  }
-
-  /** One registry per session. Repeated attachment reuses the existing instance. */
-  public synchronized io.mapsmessaging.storage.alias.TopicAliasRegistry getOrCreateTopicAliasRegistry(int maximum) throws IOException {
-    if (topicAliasRegistry == null) {
-      topicAliasRegistry = new io.mapsmessaging.storage.alias.TopicAliasRegistry(maximum);
-    }
-    return topicAliasRegistry;
-  }
-
-  /** A persistent session can attach a restored registry exactly once. */
-  protected synchronized io.mapsmessaging.storage.alias.TopicAliasRegistry attachTopicAliasRegistry(
-      io.mapsmessaging.storage.alias.TopicAliasRegistry registry) {
-    if (topicAliasRegistry == null) topicAliasRegistry = java.util.Objects.requireNonNull(registry);
-    return topicAliasRegistry;
-  }
-
-
   protected final Logger logger;
   private final Future<?> scheduledFuture;
   private final SubscriptionController subscriptionManager;
   private final DestinationFactory destinationManager;
   private final NamespaceMap namespaceMapping;
   private final ClosureTaskManager closureTaskManager;
+  @Getter
+  private final SessionContext context;
+  @Getter
+  private final SecurityContext securityContext;
+  private io.mapsmessaging.storage.alias.TopicAliasRegistry topicAliasRegistry;
+  private io.mapsmessaging.storage.delivery.PacketIdStore packetIdStore;
   /**
    * -- GETTER --
-   *  Returns a boolean value indicating whether the session is closed or not.
+   * Returns a boolean value indicating whether the session is closed or not.
    *
    * @return true if the session is closed, false otherwise
    */
   @Getter
   private volatile boolean isClosed;
-
-  @Getter
-  private final SessionContext context;
-  @Getter
-  private final SecurityContext securityContext;
   @Getter
   private WillTaskImpl willTaskImpl;
   /**
    * -- SETTER --
-   *  Sets the message callback for this session.
+   * Sets the message callback for this session.
    *
    * @param messageCallback the message callback to be set
    */
@@ -165,20 +113,15 @@ public class SessionImpl {
   private MessageCallback messageCallback;
   @Getter
   private long expiry;
-
-  //<editor-fold desc="Life cycle API">
   /**
    * Constructor for creating a SessionImpl object.
    *
-   * @param context              The SessionContext object.
-   * @param securityContext      The SecurityContext object.
-   * @param destinationManager   The DestinationFactory object.
-   * @param subscriptionManager  The SubscriptionController object.
+   * @param context             The SessionContext object.
+   * @param securityContext     The SecurityContext object.
+   * @param destinationManager  The DestinationFactory object.
+   * @param subscriptionManager The SubscriptionController object.
    */
-  SessionImpl(SessionContext context,
-      SecurityContext securityContext,
-      DestinationFactory destinationManager,
-      SubscriptionController subscriptionManager) {
+  SessionImpl(SessionContext context, SecurityContext securityContext, DestinationFactory destinationManager, SubscriptionController subscriptionManager) {
     logger = LoggerFactory.getLogger(SessionImpl.class);
     this.securityContext = securityContext;
     this.context = context;
@@ -206,6 +149,69 @@ public class SessionImpl {
     }
   }
 
+  /**
+   * Returns existing delivery state without initializing storage for another protocol.
+   */
+  public synchronized io.mapsmessaging.storage.delivery.PacketIdStore getPacketIdStore() {
+    return packetIdStore;
+  }
+
+  public java.util.concurrent.CompletableFuture<Void> ackRecoveredDelivery(io.mapsmessaging.storage.delivery.PacketIdDelivery delivery) {
+    return subscriptionManager.acknowledgeRecoveredDelivery(delivery);
+  }
+
+  /**
+   * A transport borrows this store; only the owning session releases its handles.
+   */
+  public synchronized io.mapsmessaging.storage.delivery.PacketIdStore getOrCreatePacketIdStore(int maximum) throws IOException {
+    if (isClosed) {
+      throw new IOException("Session is closed");
+    }
+    if (packetIdStore == null) {
+      packetIdStore = deliveryStateCoordinator.attach(maximum, () -> createPacketIdStore(maximum), context.getClientConnection());
+    }
+    return packetIdStore;
+  }
+
+  protected io.mapsmessaging.storage.delivery.PacketIdStore createPacketIdStore(int maximum) throws IOException {
+    return io.mapsmessaging.storage.delivery.PacketIdStore.memory(maximum);
+  }
+
+  /**
+   * Removes discarded engine work from active or existing offline delivery state.
+   */
+  public void clearPacketIdMapping(String key, long messageId) throws IOException {
+    deliveryStateCoordinator.retirePending(key, messageId);
+  }
+
+  /**
+   * Removes all outstanding allocations for a permanently removed subscription.
+   */
+  public void clearPacketIdMappings(String key) throws IOException {
+    deliveryStateCoordinator.retireAll(key);
+  }
+
+  /**
+   * One registry per session. Repeated attachment reuses the existing instance.
+   */
+  public synchronized io.mapsmessaging.storage.alias.TopicAliasRegistry getOrCreateTopicAliasRegistry(int maximum) throws IOException {
+    if (topicAliasRegistry == null) {
+      topicAliasRegistry = new io.mapsmessaging.storage.alias.TopicAliasRegistry(maximum);
+    }
+    return topicAliasRegistry;
+  }
+
+  //<editor-fold desc="Life cycle API">
+
+  /**
+   * A persistent session can attach a restored registry exactly once.
+   */
+  protected synchronized io.mapsmessaging.storage.alias.TopicAliasRegistry attachTopicAliasRegistry(io.mapsmessaging.storage.alias.TopicAliasRegistry registry) {
+    if (topicAliasRegistry == null)
+      topicAliasRegistry = java.util.Objects.requireNonNull(registry);
+    return topicAliasRegistry;
+  }
+
   public InboundTransactionState getInboundTransactionState() {
     return subscriptionManager.getInboundTransactionState();
   }
@@ -224,7 +230,9 @@ public class SessionImpl {
    * 5. Closes the closure task manager.
    * 6. Clears the namespace mapping.
    */
-  /** Immediately prevents further use while destination cleanup proceeds asynchronously. */
+  /**
+   * Immediately prevents further use while destination cleanup proceeds asynchronously.
+   */
   public void markClosing() {
     isClosed = true;
     if (scheduledFuture != null) {
@@ -235,7 +243,8 @@ public class SessionImpl {
   synchronized void close() {
     logger.log(ServerLogMessages.SESSION_MANAGER_CLOSING_SESSION, context.getId());
     isClosed = true;
-    if (topicAliasRegistry != null) topicAliasRegistry.suspend();
+    if (topicAliasRegistry != null)
+      topicAliasRegistry.suspend();
     if (packetIdStore != null) {
       try {
         deliveryStateCoordinator.close(packetIdStore);
@@ -286,13 +295,13 @@ public class SessionImpl {
    */
   public void login() throws IOException {
     securityContext.login();
-    ProtectedResource protectedResource  = new  ProtectedResource("Server", MessageDaemon.getInstance().getId(), null);
+    ProtectedResource protectedResource = new ProtectedResource("Server", MessageDaemon.getInstance().getId(), null);
     List<AuthRequest> authRequests = new ArrayList<>();
-    authRequests.add(new AuthRequest(securityContext.getIdentity(),ServerPermissions.CONNECT ,protectedResource));
-    if(context.isPersistentSession() && !AuthManager.getInstance().canAccess(securityContext.getIdentity(), ServerPermissions.PERSISTENT_SESSION ,protectedResource)) {
-      authRequests.add(new AuthRequest(securityContext.getIdentity(),ServerPermissions.PERSISTENT_SESSION ,protectedResource));
+    authRequests.add(new AuthRequest(securityContext.getIdentity(), ServerPermissions.CONNECT, protectedResource));
+    if (context.isPersistentSession() && !AuthManager.getInstance().canAccess(securityContext.getIdentity(), ServerPermissions.PERSISTENT_SESSION, protectedResource)) {
+      authRequests.add(new AuthRequest(securityContext.getIdentity(), ServerPermissions.PERSISTENT_SESSION, protectedResource));
     }
-    if(!AuthManager.getInstance().hasAllAccess(authRequests)) {
+    if (!AuthManager.getInstance().hasAllAccess(authRequests)) {
       throw new IOException("Access denied due to permissions");
     }
 
@@ -309,12 +318,13 @@ public class SessionImpl {
   //</editor-fold>
 
   //<editor-fold desc="Destination Control API">
+
   /**
    * Checks if a destination with the given name exists.
    *
    * @param destinationName the name of the destination to check
    * @return a CompletableFuture that completes with the DestinationImpl object if the destination exists,
-   *         or completes exceptionally if there was an error or the destination does not exist
+   * or completes exceptionally if there was an error or the destination does not exist
    */
   public CompletableFuture<DestinationImpl> destinationExists(@NonNull @NotNull String destinationName) {
     String mapped = namespaceMapping.getMapped(destinationName);
@@ -328,11 +338,10 @@ public class SessionImpl {
     future.completeAsync(() -> {
       try {
         return destinationManager.find(finalMapped).get();
-      } catch (InterruptedException e){
+      } catch (InterruptedException e) {
         Thread.currentThread().interrupt();
         future.completeExceptionally(e);
-      }
-      catch (ExecutionException e) {
+      } catch (ExecutionException e) {
         future.completeExceptionally(e);
       }
       return null;
@@ -357,8 +366,7 @@ public class SessionImpl {
    * @param destinationType The type of the destination to find or create
    * @return A CompletableFuture that completes with the found or created destination
    * @throws IOException If the session is closed
-   */
-  public CompletableFuture<DestinationImpl> findDestination(@NonNull @NotNull String destinationName, @NonNull @NotNull DestinationType destinationType, DestinationAuthorisationCheck authCheck) throws IOException {
+   */ public CompletableFuture<DestinationImpl> findDestination(@NonNull @NotNull String destinationName, @NonNull @NotNull DestinationType destinationType, DestinationAuthorisationCheck authCheck) throws IOException {
     if (isClosed) {
       throw new IOException("Session is closed");
     }
@@ -384,8 +392,7 @@ public class SessionImpl {
           future.completeExceptionally(e);
         } catch (InterruptedException e) {
           Thread.currentThread().interrupt();
-        }
-        catch(Throwable th){
+        } catch (Throwable th) {
           future.completeExceptionally(th);
         }
         return created;
@@ -408,9 +415,9 @@ public class SessionImpl {
    * @return a CompletableFuture that completes when the destination is successfully deleted
    */
   public CompletableFuture<DestinationImpl> deleteDestination(DestinationImpl destinationImpl) {
-    ProtectedResource protectedResource  = new  ProtectedResource(destinationImpl.getResourceType().getName(), destinationImpl.getFullyQualifiedNamespace(), null);
-    if(!AuthManager.getInstance().canAccess(securityContext.getIdentity(), ServerPermissions.DELETE ,protectedResource)){
-      CompletableFuture<DestinationImpl>  future = new CompletableFuture<>();
+    ProtectedResource protectedResource = new ProtectedResource(destinationImpl.getResourceType().getName(), destinationImpl.getFullyQualifiedNamespace(), null);
+    if (!AuthManager.getInstance().canAccess(securityContext.getIdentity(), ServerPermissions.DELETE, protectedResource)) {
+      CompletableFuture<DestinationImpl> future = new CompletableFuture<>();
       future.completeExceptionally(new IOException("Access denied"));
       return future;
     }
@@ -419,12 +426,13 @@ public class SessionImpl {
     return destinationManager.delete(destinationImpl);
   }
 
-  public List<DestinationInfo> getAllDestinations(){
+  public List<DestinationInfo> getAllDestinations() {
     return ((SessionDestinationManager) destinationManager).getAllDestinations();
   }
   //</editor-fold>
 
   //<editor-fold desc="Session state API">
+
   /**
    * Returns the name of the session.
    *
@@ -483,6 +491,7 @@ public class SessionImpl {
   //</editor-fold>
 
   //<editor-fold desc="Subscription API">
+
   /**
    * Adds a subscription to the session.
    *
@@ -499,7 +508,7 @@ public class SessionImpl {
     String namespace = destinationManager.calculateNamespace(originalName);
     namespaceMapping.addMapped(originalName, namespace);
     context.setDestinationName(namespace);
-    context.setAllocatedId( getContext().getInternalSessionId());
+    context.setAllocatedId(getContext().getInternalSessionId());
     subscriptionManager.wake(this);
     return subscriptionManager.addSubscription(context);
   }
@@ -563,28 +572,15 @@ public class SessionImpl {
       String willTopicName = destinationManager.calculateNamespace(context.getWillTopic());
       CreationAuthorisationCheck check = new CreationAuthorisationCheck(sessionContext.getSecurityContext().getIdentity());
 
-      return MessageDaemon.getInstance()
-          .getDestinationManager()
-          .findOrCreate(willTopicName, check)
-          .thenCompose(destinationImpl -> {
-            WillDetails willDetails =
-                new WillDetails(
-                    sessionContext.getWillMessage(),
-                    willTopicName,
-                    sessionContext.getWillDelay(),
-                    sessionContext.getId(),
-                    sessionContext.getClientConnection().getName(),
-                    sessionContext.getClientConnection().getVersion());
+      return MessageDaemon.getInstance().getDestinationManager().findOrCreate(willTopicName, check).thenCompose(destinationImpl -> {
+        WillDetails willDetails = new WillDetails(sessionContext.getWillMessage(), willTopicName, sessionContext.getWillDelay(), sessionContext.getId(), sessionContext.getClientConnection().getName(), sessionContext.getClientConnection().getVersion());
 
-            logger.log(
-                ServerLogMessages.SESSION_MANAGER_WILL_TASK,
-                sessionContext.getId(),
-                willDetails.toString());
+        logger.log(ServerLogMessages.SESSION_MANAGER_WILL_TASK, sessionContext.getId(), willDetails.toString());
 
-            CompletableFuture<WillTaskImpl> willTaskFuture = new CompletableFuture<>();
-            willTaskFuture.complete(this.setWillTask(willDetails));
-            return willTaskFuture;
-          });
+        CompletableFuture<WillTaskImpl> willTaskFuture = new CompletableFuture<>();
+        willTaskFuture.complete(this.setWillTask(willDetails));
+        return willTaskFuture;
+      });
     }
     CompletableFuture<WillTaskImpl> willTaskFuture = new CompletableFuture<>();
     willTaskFuture.complete(null);

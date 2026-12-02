@@ -28,18 +28,18 @@ import java.util.Map;
  * The NamespaceMap class is responsible for mapping original namespaces to mapped namespaces and vice versa.
  * It provides methods to add, remove, and retrieve mappings between original and mapped namespaces.
  * The class also supports clearing all mappings.
- *
+ * <p>
  * The NamespaceMap class uses two LinkedHashMaps to store the mappings:
  * - originalToMapped: stores the mapping from original namespaces to mapped namespaces
  * - mappedToOriginal: stores the mapping from mapped namespaces to original namespaces
- *
+ * <p>
  * The class provides the following methods:
  * - clear(): Clears all mappings in the NamespaceMap.
  * - addMapped(original, mapped): Adds a mapping between an original namespace and a mapped namespace.
  * - getMapped(original): Retrieves the mapped namespace for a given original namespace.
  * - getOriginal(mapped): Retrieves the original namespace for a given mapped namespace.
  * - removeByMapped(fullyQualifiedNamespace): Removes the mapping for a given fully qualified namespace.
- *
+ * <p>
  * Usage example:
  * ```
  * NamespaceMap namespaceMap = new NamespaceMap();

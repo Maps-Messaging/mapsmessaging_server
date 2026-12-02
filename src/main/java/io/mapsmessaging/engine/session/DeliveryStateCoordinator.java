@@ -21,21 +21,18 @@ package io.mapsmessaging.engine.session;
 
 import io.mapsmessaging.storage.delivery.PacketIdDelivery;
 import io.mapsmessaging.storage.delivery.PacketIdDurability;
-
 import io.mapsmessaging.storage.delivery.PacketIdStore;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Serializes a session's journal ownership across offline cleanup and reconnect. */
+/**
+ * Serializes a session's journal ownership across offline cleanup and reconnect.
+ */
 public final class DeliveryStateCoordinator {
-  @FunctionalInterface
-  public interface StoreOpener {
-    PacketIdStore open() throws IOException;
-  }
-
   private Path path;
   private PacketIdStore liveStore;
   private int maximum = 65535;
@@ -143,8 +140,13 @@ public final class DeliveryStateCoordinator {
       return changed;
     } finally {
       if (temporary) {
-          store.close();
-        }
+        store.close();
+      }
     }
+  }
+
+  @FunctionalInterface
+  public interface StoreOpener {
+    PacketIdStore open() throws IOException;
   }
 }

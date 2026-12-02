@@ -19,14 +19,7 @@
 
 package io.mapsmessaging.engine.session;
 
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionStage;
-import java.util.concurrent.ForkJoinPool;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
+import java.util.concurrent.*;
 import java.util.function.Supplier;
 
 class SessionExpiryTask implements Future<Void> {
@@ -34,18 +27,10 @@ class SessionExpiryTask implements Future<Void> {
   private final ExecutorService pipelineExecutor;
   private final Runnable cleanup;
   private final Supplier<? extends CompletionStage<Void>> asyncCleanup;
-  private boolean asyncStarted;
   private final CompletableFuture<Void> completion;
-
+  private boolean asyncStarted;
   private Future<?> timerFuture;
   private Future<?> cleanupFuture;
-
-  static SessionExpiryTask schedule(SessionExpiryScheduler scheduler, ExecutorService pipelineExecutor, Runnable cleanup,
-      long delay, TimeUnit unit) {
-    SessionExpiryTask task = new SessionExpiryTask(pipelineExecutor, cleanup);
-    task.timerFuture = scheduler.schedule(task::timerFired, delay, unit);
-    return task;
-  }
 
   private SessionExpiryTask(ExecutorService pipelineExecutor, Runnable cleanup) {
     this.pipelineExecutor = pipelineExecutor;
@@ -61,8 +46,13 @@ class SessionExpiryTask implements Future<Void> {
     completion = new CompletableFuture<>();
   }
 
-  static SessionExpiryTask scheduleAsync(SessionExpiryScheduler scheduler, ExecutorService pipelineExecutor,
-      Supplier<? extends CompletionStage<Void>> cleanup, long delay, TimeUnit unit) {
+  static SessionExpiryTask schedule(SessionExpiryScheduler scheduler, ExecutorService pipelineExecutor, Runnable cleanup, long delay, TimeUnit unit) {
+    SessionExpiryTask task = new SessionExpiryTask(pipelineExecutor, cleanup);
+    task.timerFuture = scheduler.schedule(task::timerFired, delay, unit);
+    return task;
+  }
+
+  static SessionExpiryTask scheduleAsync(SessionExpiryScheduler scheduler, ExecutorService pipelineExecutor, Supplier<? extends CompletionStage<Void>> cleanup, long delay, TimeUnit unit) {
     SessionExpiryTask task = new SessionExpiryTask(pipelineExecutor, cleanup);
     task.timerFuture = scheduler.schedule(task::timerFired, delay, unit);
     return task;

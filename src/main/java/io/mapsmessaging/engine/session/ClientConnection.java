@@ -21,10 +21,11 @@ package io.mapsmessaging.engine.session;
 
 import io.mapsmessaging.api.SubscribedEventManager;
 import io.mapsmessaging.api.message.Message;
+
 import java.security.Principal;
 
 public interface ClientConnection {
-  
+
   long getTimeOut();
 
   default long getKeepAliveTaskInterval() {

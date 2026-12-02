@@ -26,13 +26,13 @@ public class WillTaskManager {
 
   private static final WillTaskManager instance = new WillTaskManager();
   /**
-   * Static storage
-   */
-  private Map<String, WillDetails> willTaskMap = new LinkedHashMap<>();
-  /**
    * Dynamic operation
    */
   private final Map<String, WillTaskImpl> willActiveTasks;
+  /**
+   * Static storage
+   */
+  private Map<String, WillDetails> willTaskMap = new LinkedHashMap<>();
 
   public WillTaskManager() {
     willActiveTasks = new LinkedHashMap<>();
@@ -47,9 +47,7 @@ public class WillTaskManager {
   }
 
   public WillTaskImpl remove(String id) {
-    if (willTaskMap.containsKey(id)) {
-      willTaskMap.remove(id);
-    }
+    willTaskMap.remove(id);
     return willActiveTasks.remove(id);
   }
 

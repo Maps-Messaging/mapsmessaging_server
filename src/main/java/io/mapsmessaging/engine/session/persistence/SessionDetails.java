@@ -93,21 +93,20 @@ public class SessionDetails extends PersistentObject {
         version = 4;
       }
     }
-    if(hasInternalUnqueId){
+    if (hasInternalUnqueId) {
       internalUnqueId = readLong(inputStream);
-    }
-    else{
+    } else {
       internalUnqueId = 0;
     }
     int subListSize = readInt(inputStream);
-    for(int x=0;x<subListSize;x++){
+    for (int x = 0; x < subListSize; x++) {
       subscriptionContextList.add(new SubscriptionContext(inputStream, internalUnqueId));
     }
   }
 
-  public Map<String, SubscriptionContext> getSubscriptionContextMap(){
+  public Map<String, SubscriptionContext> getSubscriptionContextMap() {
     Map<String, SubscriptionContext> map = new LinkedHashMap<>();
-    for(SubscriptionContext context:subscriptionContextList){
+    for (SubscriptionContext context : subscriptionContextList) {
       map.put(context.isSharedSubscription() ? context.getKey() : context.getAlias(), context); // Preserve distinct named groups during reload
     }
     return map;
@@ -125,7 +124,7 @@ public class SessionDetails extends PersistentObject {
     saveIdentity(outputStream, identity);
     writeLong(outputStream, internalUnqueId);
     writeInt(outputStream, subscriptionContextList.size());
-    for(SubscriptionContext subscriptionContext:subscriptionContextList){
+    for (SubscriptionContext subscriptionContext : subscriptionContextList) {
       subscriptionContext.save(outputStream);
     }
   }
@@ -133,19 +132,19 @@ public class SessionDetails extends PersistentObject {
   private Identity readIdentity(InputStream inputStream) throws IOException {
     int hasIdentity = inputStream.read();
     Identity loadedIdentity = null;
-    if(hasIdentity == 1){
+    if (hasIdentity == 1) {
       UUID id = UUID.fromString(readString(inputStream));
       String username = readString(inputStream);
       int attributeSize = readInt(inputStream);
       Map<String, String> attributes = new HashMap<>();
-      for(int i=0;i<attributeSize;i++){
-        String key =  readString(inputStream);
+      for (int i = 0; i < attributeSize; i++) {
+        String key = readString(inputStream);
         String value = readString(inputStream);
         attributes.put(key, value);
       }
       int groupCount = readInt(inputStream);
       List<Group> groups = new ArrayList<>();
-      for(int i=0;i<groupCount;i++){
+      for (int i = 0; i < groupCount; i++) {
         groups.add(readGroup(inputStream));
       }
 
@@ -154,31 +153,28 @@ public class SessionDetails extends PersistentObject {
     return loadedIdentity;
   }
 
-  private  void saveIdentity(OutputStream outputStream, Identity ident) throws IOException {
-    if(ident == null){
+  private void saveIdentity(OutputStream outputStream, Identity ident) throws IOException {
+    if (ident == null) {
       outputStream.write(0);
-    }
-    else{
+    } else {
       outputStream.write(1);
       writeString(outputStream, ident.getId().toString());
       writeString(outputStream, ident.getUsername());
-      if(ident.getAttributes() != null && !ident.getAttributes().isEmpty()){
+      if (ident.getAttributes() != null && !ident.getAttributes().isEmpty()) {
         writeInt(outputStream, ident.getAttributes().size());
-        for(Map.Entry<String, String> attribute:ident.getAttributes().entrySet()){
+        for (Map.Entry<String, String> attribute : ident.getAttributes().entrySet()) {
           writeString(outputStream, attribute.getKey());
           writeString(outputStream, attribute.getValue());
         }
-      }
-      else{
+      } else {
         writeInt(outputStream, 0);
       }
-      if(ident.getGroupList() != null && !ident.getGroupList().isEmpty()){
+      if (ident.getGroupList() != null && !ident.getGroupList().isEmpty()) {
         writeInt(outputStream, ident.getGroupList().size());
-        for(Group group:ident.getGroupList()){
+        for (Group group : ident.getGroupList()) {
           saveGroup(outputStream, group);
         }
-      }
-      else{
+      } else {
         writeInt(outputStream, 0);
       }
     }
@@ -192,7 +188,7 @@ public class SessionDetails extends PersistentObject {
   private Group readGroup(InputStream inputStream) throws IOException {
     UUID id = UUID.fromString(readString(inputStream));
     String name = readString(inputStream);
-    return new Group(id, new GroupEntry(name,new TreeSet<>() ));
+    return new Group(id, new GroupEntry(name, new TreeSet<>()));
   }
 
 }

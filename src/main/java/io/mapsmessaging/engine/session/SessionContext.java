@@ -33,18 +33,17 @@ public class SessionContext {
 
   // <editor-fold desc="These fields are persisted and on reload describes the session">
   private final String id;
+  // <editor-fold desc="These are volatile fields and must not be persisted since they change at run
+  // time">
+  private final ClientConnection clientConnection;
   private String uniqueId;
   private long internalSessionId;
   private String willTopic;
   private Message willMessage;
   private long willDelay;
   private long expiry;
-  private boolean internal;
   // </editor-fold>
-
-  // <editor-fold desc="These are volatile fields and must not be persisted since they change at run
-  // time">
-  private final ClientConnection clientConnection;
+  private boolean internal;
   private boolean authorized;
   private String username;
   private char[] password;
@@ -69,7 +68,7 @@ public class SessionContext {
 
   }
 
-  public SessionContextDTO getDetails(){
+  public SessionContextDTO getDetails() {
     SessionContextDTO sessionContextDTO = new SessionContextDTO();
     sessionContextDTO.setId(id);
     sessionContextDTO.setUniqueId(uniqueId);

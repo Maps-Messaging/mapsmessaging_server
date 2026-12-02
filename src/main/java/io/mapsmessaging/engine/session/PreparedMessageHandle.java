@@ -6,13 +6,11 @@ import java.util.concurrent.CompletableFuture;
 
 /**
  * Identifies a prepared message owned by a destination.
- *
+ * <p>
  * The handle contains no message payload and does not allocate
  * a general-purpose transaction.
  */
-public record PreparedMessageHandle(
-    Destination destination,
-    long messageId) {
+public record PreparedMessageHandle(Destination destination, long messageId) {
 
   public CompletableFuture<Void> commit() {
     return destination.commitTransactionalMessage(messageId);

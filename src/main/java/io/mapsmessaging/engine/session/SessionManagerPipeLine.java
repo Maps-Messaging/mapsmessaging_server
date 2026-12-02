@@ -53,39 +53,17 @@ import java.util.function.Supplier;
 //
 public class SessionManagerPipeLine {
 
-  private enum ControllerCloseReason {
-    TERMINATED(false, true),
-    EXPIRED(true, true),
-    RESET(false, false);
-
-    private final boolean expired;
-    private final boolean deletePersistence;
-
-    ControllerCloseReason(boolean expired, boolean deletePersistence) {
-      this.expired = expired;
-      this.deletePersistence = deletePersistence;
-    }
-  }
-
-  private enum WillFinalisation {
-    NONE,
-    CLEAR,
-    RUN
-  }
-
   private final Logger logger = LoggerFactory.getLogger(SessionManagerPipeLine.class);
   private final Map<String, SubscriptionController> persistentControllers;
   private final Set<SubscriptionController> disconnectedControllers;
   private final Map<String, SessionImpl> sessions;
   private final DestinationManager destinationManager;
   private final PersistentSessionManager storeLookup;
-
   private final ExecutorService taskScheduler;
   private final SessionExpiryScheduler expiryScheduler;
   private final SessionStateFileStore stateFileStore;
   private final SubscriptionControllerFactory subscriptionControllerFactory;
   private final SessionFactory sessionFactory;
-
   private final LongAdder connectedSessions;
   private final LongAdder disconnectedSessions;
   private final LongAdder expiredSessions;
@@ -93,11 +71,9 @@ public class SessionManagerPipeLine {
   private final Map<String, CompletableFuture<Void>> pendingLifecycle = new HashMap<>();
   private final Map<String, SessionImpl> unfinishedCloses = new ConcurrentHashMap<>();
   private final Map<SessionImpl, Boolean> pendingCloseWill = new ConcurrentHashMap<>();
-
   SessionManagerPipeLine(DestinationManager destinationManager, PersistentSessionManager lookup, LongAdder connected, LongAdder disconnected, LongAdder expired) {
     this(destinationManager, lookup, connected, disconnected, expired, new SingleConcurrentTaskScheduler("SessionManagerPipeLine"), (task, delay, unit) -> io.mapsmessaging.utilities.threads.SimpleTaskScheduler.getInstance().schedule(task, delay, unit), new SessionStateFileStore(), new SubscriptionControllerFactory(), new SessionFactory(), WillTaskManager.getInstance());
   }
-
   SessionManagerPipeLine(DestinationManager destinationManager, PersistentSessionManager lookup, LongAdder connected, LongAdder disconnected, LongAdder expired, ExecutorService taskScheduler, SessionExpiryScheduler expiryScheduler, SessionStateFileStore stateFileStore, SubscriptionControllerFactory subscriptionControllerFactory, SessionFactory sessionFactory, WillTaskManager willTaskManager) {
     persistentControllers = new ConcurrentHashMap<>();
     disconnectedControllers = ConcurrentHashMap.newKeySet();
@@ -139,9 +115,7 @@ public class SessionManagerPipeLine {
 
   public Set<String> getSessionIds() {
     Set<String> sessionIds = new HashSet<>();
-    disconnectedControllers.stream()
-        .map(SubscriptionController::getSessionId)
-        .forEachOrdered(sessionIds::add);
+    disconnectedControllers.stream().map(SubscriptionController::getSessionId).forEachOrdered(sessionIds::add);
     return Set.copyOf(sessionIds);
   }
 
@@ -223,9 +197,7 @@ public class SessionManagerPipeLine {
       scheduleAsyncExpiry(controller, remainingMillis);
     } else {
       markDisconnected(controller);
-      orderLifecycle(sessionId, () -> onSessionQueue(() ->
-          beginFinaliseControllerAsync(controller, ControllerCloseReason.EXPIRED, WillFinalisation.RUN)
-              .thenApply(done -> (Void) null)));
+      orderLifecycle(sessionId, () -> onSessionQueue(() -> beginFinaliseControllerAsync(controller, ControllerCloseReason.EXPIRED, WillFinalisation.RUN).thenApply(done -> (Void) null)));
     }
   }
 
@@ -420,7 +392,9 @@ public class SessionManagerPipeLine {
     return result;
   }
 
-  /** Run short lifecycle steps on the session queue and complete outside both serial schedulers. */
+  /**
+   * Run short lifecycle steps on the session queue and complete outside both serial schedulers.
+   */
   private <T> CompletableFuture<T> onSessionQueue(Callable<CompletableFuture<T>> action) {
     CompletableFuture<T> result = new CompletableFuture<>();
     try {
@@ -454,22 +428,19 @@ public class SessionManagerPipeLine {
       return beginCloseAsync(closing, true).thenCompose(ignored -> prepareCreateAsync(context));
     }
     SessionImpl previous = sessions.get(context.getId());
-    CompletableFuture<Void> closed = previous == null
-        ? CompletableFuture.completedFuture(null) : beginCloseAsync(previous, true);
+    CompletableFuture<Void> closed = previous == null ? CompletableFuture.completedFuture(null) : beginCloseAsync(previous, true);
     return closed.thenCompose(ignored -> onSessionQueue(() -> {
       SubscriptionController controller = persistentControllers.get(context.getId());
       if (controller != null) {
         if (!cancelPendingExpiry(controller)) {
-          return beginFinaliseControllerAsync(controller, ControllerCloseReason.EXPIRED, WillFinalisation.RUN)
-              .thenCompose(expired -> onSessionQueue(() -> CompletableFuture.completedFuture(create(context))));
+          return beginFinaliseControllerAsync(controller, ControllerCloseReason.EXPIRED, WillFinalisation.RUN).thenCompose(expired -> onSessionQueue(() -> CompletableFuture.completedFuture(create(context))));
         }
         if (context.isResetState()) {
-          return beginFinaliseControllerAsync(controller, ControllerCloseReason.RESET, WillFinalisation.NONE)
-              .thenCompose(reset -> onSessionQueue(() -> {
-                SessionDetails details = storeLookup.getSessionDetails(context);
-                details.clearSubscriptions();
-                return CompletableFuture.completedFuture(create(context));
-              }));
+          return beginFinaliseControllerAsync(controller, ControllerCloseReason.RESET, WillFinalisation.NONE).thenCompose(reset -> onSessionQueue(() -> {
+            SessionDetails details = storeLookup.getSessionDetails(context);
+            details.clearSubscriptions();
+            return CompletableFuture.completedFuture(create(context));
+          }));
         }
       }
       return CompletableFuture.completedFuture(create(context));
@@ -478,14 +449,15 @@ public class SessionManagerPipeLine {
 
   public CompletableFuture<Void> closeAsync(SessionImpl session, boolean clearWillTask) {
     synchronized (pendingLifecycle) {
-      CompletableFuture<Void> completion =
-          orderLifecycle(session.getName(), () -> onSessionQueue(() -> beginCloseAsync(session, clearWillTask)));
+      CompletableFuture<Void> completion = orderLifecycle(session.getName(), () -> onSessionQueue(() -> beginCloseAsync(session, clearWillTask)));
       beginLogicalClose(session, clearWillTask);
       return completion;
     }
   }
 
-  /** Register a closed session immediately, without waiting for destination cleanup. */
+  /**
+   * Register a closed session immediately, without waiting for destination cleanup.
+   */
   private void beginLogicalClose(SessionImpl session, boolean clearWillTask) {
     synchronized (pendingLifecycle) {
       if (!sessions.remove(session.getName(), session)) {
@@ -507,8 +479,7 @@ public class SessionManagerPipeLine {
       if (active == null) {
         active = unfinishedCloses.get(sessionId);
       }
-      CompletableFuture<Void> closed = active == null ? CompletableFuture.completedFuture(null)
-          : beginCloseAsync(active, clearWillTask);
+      CompletableFuture<Void> closed = active == null ? CompletableFuture.completedFuture(null) : beginCloseAsync(active, clearWillTask);
       return closed.thenCompose(ignored -> onSessionQueue(() -> {
         SubscriptionController idle = getIdleSubscriptions(sessionId);
         if (idle == null) {
@@ -519,8 +490,7 @@ public class SessionManagerPipeLine {
           timeout.cancel(false);
           idle.setTimeout(null);
         }
-        return beginFinaliseControllerAsync(idle, ControllerCloseReason.TERMINATED,
-            clearWillTask ? WillFinalisation.CLEAR : WillFinalisation.RUN).thenApply(done -> null);
+        return beginFinaliseControllerAsync(idle, ControllerCloseReason.TERMINATED, clearWillTask ? WillFinalisation.CLEAR : WillFinalisation.RUN).thenApply(done -> null);
       }));
     }));
   }
@@ -556,22 +526,17 @@ public class SessionManagerPipeLine {
     }));
   }
 
-  private CompletableFuture<Boolean> beginFinaliseControllerAsync(
-      SubscriptionController controller, ControllerCloseReason reason, WillFinalisation will) {
+  private CompletableFuture<Boolean> beginFinaliseControllerAsync(SubscriptionController controller, ControllerCloseReason reason, WillFinalisation will) {
     String sessionId = controller.getSessionId();
-    if (sessions.containsKey(sessionId)
-        || (controller.isPersistent() && persistentControllers.get(sessionId) != controller)) {
+    if (sessions.containsKey(sessionId) || (controller.isPersistent() && persistentControllers.get(sessionId) != controller)) {
       return CompletableFuture.completedFuture(false);
     }
-    return controller.closeAsync(false).thenCompose(ignored -> onSessionQueue(() ->
-        CompletableFuture.completedFuture(completeControllerFinalisation(controller, reason, will))));
+    return controller.closeAsync(false).thenCompose(ignored -> onSessionQueue(() -> CompletableFuture.completedFuture(completeControllerFinalisation(controller, reason, will))));
   }
 
-  private boolean completeControllerFinalisation(
-      SubscriptionController controller, ControllerCloseReason reason, WillFinalisation will) {
+  private boolean completeControllerFinalisation(SubscriptionController controller, ControllerCloseReason reason, WillFinalisation will) {
     String sessionId = controller.getSessionId();
-    if (sessions.containsKey(sessionId)
-        || (controller.isPersistent() && !persistentControllers.remove(sessionId, controller))) {
+    if (sessions.containsKey(sessionId) || (controller.isPersistent() && !persistentControllers.remove(sessionId, controller))) {
       return false;
     }
     clearDisconnected(controller);
@@ -586,16 +551,14 @@ public class SessionManagerPipeLine {
   }
 
   private void scheduleAsyncExpiry(SubscriptionController controller, long remainingMillis) {
-    Future<?> task = SessionExpiryTask.scheduleAsync(expiryScheduler, taskScheduler,
-        () -> orderLifecycle(controller.getSessionId(),
-            () -> onSessionQueue(() -> beginFinaliseControllerAsync(controller, ControllerCloseReason.EXPIRED,
-                WillFinalisation.RUN).thenApply(done -> (Void) null))),
-        remainingMillis, TimeUnit.MILLISECONDS);
+    Future<?> task = SessionExpiryTask.scheduleAsync(expiryScheduler, taskScheduler, () -> orderLifecycle(controller.getSessionId(), () -> onSessionQueue(() -> beginFinaliseControllerAsync(controller, ControllerCloseReason.EXPIRED, WillFinalisation.RUN).thenApply(done -> (Void) null))), remainingMillis, TimeUnit.MILLISECONDS);
     controller.setTimeout(task);
     markDisconnected(controller);
   }
 
-  /** Complete all active and disconnected sessions before stopping the session executor. */
+  /**
+   * Complete all active and disconnected sessions before stopping the session executor.
+   */
   public CompletableFuture<Void> stopAsync() {
     List<CompletableFuture<Void>> closings = new ArrayList<>();
     for (String sessionId : Set.copyOf(sessions.keySet())) {
@@ -611,8 +574,7 @@ public class SessionManagerPipeLine {
     synchronized (pendingLifecycle) {
       closings.addAll(pendingLifecycle.values());
     }
-    return CompletableFuture.allOf(closings.toArray(CompletableFuture[]::new))
-        .whenCompleteAsync((ignored, failure) -> taskScheduler.shutdown(), ForkJoinPool.commonPool());
+    return CompletableFuture.allOf(closings.toArray(CompletableFuture[]::new)).whenCompleteAsync((ignored, failure) -> taskScheduler.shutdown(), ForkJoinPool.commonPool());
   }
 
   private boolean cancelPendingExpiry(SubscriptionController subscriptionManager) {
@@ -625,5 +587,21 @@ public class SessionManagerPipeLine {
     }
     subscriptionManager.setTimeout(null);
     return true;
+  }
+
+  private enum ControllerCloseReason {
+    TERMINATED(false, true), EXPIRED(true, true), RESET(false, false);
+
+    private final boolean expired;
+    private final boolean deletePersistence;
+
+    ControllerCloseReason(boolean expired, boolean deletePersistence) {
+      this.expired = expired;
+      this.deletePersistence = deletePersistence;
+    }
+  }
+
+  private enum WillFinalisation {
+    NONE, CLEAR, RUN
   }
 }

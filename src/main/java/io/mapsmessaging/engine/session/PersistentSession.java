@@ -35,14 +35,14 @@ import java.nio.file.Paths;
 import static io.mapsmessaging.logging.ServerLogMessages.SESSION_SAVE_STATE;
 import static io.mapsmessaging.logging.ServerLogMessages.SESSION_SAVE_STATE_ERROR;
 
-public class PersistentSession extends SessionImpl{
+public class PersistentSession extends SessionImpl {
 
   private final SessionDetails sessionDetails;
   @Getter
   private final String storeName;
+  private io.mapsmessaging.storage.alias.TopicAliasRegistry aliasRegistry;
 
-  PersistentSession(SessionContext context, SecurityContext securityContext, DestinationFactory destinationManager,
-      SubscriptionController subscriptionManager, PersistentSessionManager storeLookup) {
+  PersistentSession(SessionContext context, SecurityContext securityContext, DestinationFactory destinationManager, SubscriptionController subscriptionManager, PersistentSessionManager storeLookup) {
     super(context, securityContext, destinationManager, subscriptionManager);
     sessionDetails = storeLookup.getSessionDetails(context);
     context.setUniqueId(sessionDetails.getUniqueId());
@@ -58,24 +58,19 @@ public class PersistentSession extends SessionImpl{
         throw new java.io.UncheckedIOException("Unable to reset session delivery and alias state", error);
       }
     }
-    if(context.isResetState() || sessionDetails.getSubscriptionContextList().isEmpty()){ // this will delete it and recreate
+    if (context.isResetState() || sessionDetails.getSubscriptionContextList().isEmpty()) { // this will delete it and recreate
       sessionDetails.getSubscriptionContextList().clear(); // ensure it is clear
       saveState();
     }
   }
+
   @Override
-  public synchronized io.mapsmessaging.storage.alias.TopicAliasRegistry getOrCreateTopicAliasRegistry(
-      int maximum) throws IOException {
+  public synchronized io.mapsmessaging.storage.alias.TopicAliasRegistry getOrCreateTopicAliasRegistry(int maximum) throws IOException {
     if (aliasRegistry != null) {
       return aliasRegistry;
     }
-    io.mapsmessaging.storage.alias.FileAliasSnapshotPersistence persistence =
-        new io.mapsmessaging.storage.alias.FileAliasSnapshotPersistence(
-            java.nio.file.Path.of(storeName.replaceFirst("\\.bin$", ".aliases")));
-    io.mapsmessaging.storage.alias.TopicAliasRegistry candidate =
-        new io.mapsmessaging.storage.alias.TopicAliasRegistry(maximum,
-            io.mapsmessaging.storage.alias.TopicAliasRegistry.PersistenceMode.SESSION_PERSISTENT,
-            persistence);
+    io.mapsmessaging.storage.alias.FileAliasSnapshotPersistence persistence = new io.mapsmessaging.storage.alias.FileAliasSnapshotPersistence(java.nio.file.Path.of(storeName.replaceFirst("\\.bin$", ".aliases")));
+    io.mapsmessaging.storage.alias.TopicAliasRegistry candidate = new io.mapsmessaging.storage.alias.TopicAliasRegistry(maximum, io.mapsmessaging.storage.alias.TopicAliasRegistry.PersistenceMode.SESSION_PERSISTENT, persistence);
     // A Clean Start replaces old session metadata. The old snapshot is not reusable.
     if (getContext().isResetState()) {
       persistence.delete();
@@ -92,14 +87,10 @@ public class PersistentSession extends SessionImpl{
     return aliasRegistry;
   }
 
-  private io.mapsmessaging.storage.alias.TopicAliasRegistry aliasRegistry;
-
   @Override
   @SuppressWarnings("java:S2095") // Ownership transfers to SessionImpl; failures close the candidate below.
   protected io.mapsmessaging.storage.delivery.PacketIdStore createPacketIdStore(int maximum) throws IOException {
-    io.mapsmessaging.storage.delivery.PacketIdStore candidate = io.mapsmessaging.storage.delivery.PacketIdStore.open(
-        Paths.get(storeName.replaceFirst("\\.bin$", ".packet-ids")), maximum,
-        io.mapsmessaging.storage.delivery.PacketIdDurability.BATCHED);
+    io.mapsmessaging.storage.delivery.PacketIdStore candidate = io.mapsmessaging.storage.delivery.PacketIdStore.open(Paths.get(storeName.replaceFirst("\\.bin$", ".packet-ids")), maximum, io.mapsmessaging.storage.delivery.PacketIdDurability.BATCHED);
     try {
       // Delivery-only sessions must remain discoverable after restart and eligible for expiry.
       if (!Files.isRegularFile(Paths.get(storeName))) {
@@ -109,7 +100,11 @@ public class PersistentSession extends SessionImpl{
       }
       return candidate;
     } catch (IOException | RuntimeException error) {
-      try { candidate.close(); } catch (IOException closeError) { error.addSuppressed(closeError); }
+      try {
+        candidate.close();
+      } catch (IOException closeError) {
+        error.addSuppressed(closeError);
+      }
       throw error;
     }
   }
@@ -132,22 +127,19 @@ public class PersistentSession extends SessionImpl{
 
   @Override
   public boolean removeSubscription(String id) {
-    sessionDetails.getSubscriptionContextList().removeIf(subscriptionContext -> subscriptionContext.getFilter().equals(id)) ;
+    sessionDetails.getSubscriptionContextList().removeIf(subscriptionContext -> subscriptionContext.getFilter().equals(id));
     saveState();
     return super.removeSubscription(id);
   }
 
-  private void saveState(){
-    if(sessionDetails.getSubscriptionContextList().isEmpty()
-        && !Files.isRegularFile(Paths.get(storeName.replaceFirst("\\.bin$", ".packet-ids")))
-        && !Files.isRegularFile(Paths.get(storeName.replaceFirst("\\.bin$", ".aliases")))){
-      try{
+  private void saveState() {
+    if (sessionDetails.getSubscriptionContextList().isEmpty() && !Files.isRegularFile(Paths.get(storeName.replaceFirst("\\.bin$", ".packet-ids"))) && !Files.isRegularFile(Paths.get(storeName.replaceFirst("\\.bin$", ".aliases")))) {
+      try {
         Files.deleteIfExists(Paths.get(storeName));
       } catch (IOException ioException) {
         logger.log(SESSION_SAVE_STATE_ERROR, sessionDetails.getSessionName(), storeName, ioException);
       }
-    }
-    else {
+    } else {
       try (FileOutputStream fileOutputStream = new FileOutputStream(storeName)) {
         sessionDetails.save(fileOutputStream);
         logger.log(SESSION_SAVE_STATE, sessionDetails.getSessionName(), storeName);
