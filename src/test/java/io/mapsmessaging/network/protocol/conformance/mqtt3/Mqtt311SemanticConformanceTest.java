@@ -185,6 +185,35 @@ class Mqtt311SemanticConformanceTest extends BaseTestConfig {
     }
   }
 
+  @Test
+  void downgradedQosZeroDeliveriesDoNotExhaustSubscriptionCredits() throws Exception {
+    int messageCount = 2048;
+    for (int subscriptionQos = 1; subscriptionQos <= 2; subscriptionQos++) {
+      String destination = topic("effective-qos-credit");
+      AtomicInteger received = new AtomicInteger();
+      AtomicInteger incorrectQos = new AtomicInteger();
+      try (CloseableMqtt311Client publisher = client();
+           CloseableMqtt311Client subscriber = client()) {
+        subscriber.setCallback(callback((name, message) -> {
+          if (message.getQos() != 0) {
+            incorrectQos.incrementAndGet();
+          }
+          received.incrementAndGet();
+        }));
+        connect(subscriber, true);
+        subscriber.subscribe(destination, subscriptionQos);
+        connect(publisher, true);
+        for (int i = 0; i < messageCount; i++) {
+          publisher.publish(destination, ("message-" + i).getBytes(StandardCharsets.UTF_8), 0, false);
+          int expected = i + 1;
+          WaitForState.waitFor(5, TimeUnit.SECONDS, () -> received.get() >= expected);
+          assertEquals(expected, received.get(), "Delivery stalled for subscription QoS " + subscriptionQos);
+        }
+        assertEquals(0, incorrectQos.get());
+      }
+    }
+  }
+
   private CloseableMqtt311Client client() throws Exception {
     return new CloseableMqtt311Client(URL, "mqtt311-" + UUID.randomUUID());
   }
