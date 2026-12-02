@@ -41,7 +41,7 @@ public class TopicAliasMapping {
   public TopicAliasMapping(String name) {
     logger = LoggerFactory.getLogger(TopicAliasMapping.class);
     this.aliasName = name;
-    aliasMaximum = DefaultConstants.SERVER_RECEIVE_MAXIMUM;
+    aliasMaximum = 0;
     registry = new TopicAliasRegistry(Math.clamp(aliasMaximum, 1, 65535));
   }
 

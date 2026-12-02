@@ -131,8 +131,7 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
     clientReceiveMaximum = mqttConfig.getClientReceiveMaximum();
     int clientMaximumTopicAlias = mqttConfig.getClientMaximumTopicAlias();
     clientTopicAliasMapping.setMaximum(clientMaximumTopicAlias);
-    int serverMaximumTopicAlias = mqttConfig.getServerMaximumTopicAlias();
-    serverTopicAliasMapping.setMaximum(serverMaximumTopicAlias);
+    // Outbound aliases are disabled until the peer advertises its receive limit.
     keepAlive = mqttConfig.getMaxServerKeepAlive() * 1000L;
     minimumKeepAlive = mqttConfig.getMinServerKeepAlive();
     keepAliveManager = new MqttKeepAliveManager();
@@ -201,6 +200,7 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
     connect.setKeepAlive((int) (keepAlive) / 1000);
     connect.add(new SessionExpiryInterval(mqttConfig.getMaximumSessionExpiry()));
     connect.add(new ReceiveMaximum(serverReceiveMaximum));
+    connect.add(new TopicAliasMaximum(clientTopicAliasMapping.getMaximum()));
     if (username != null) {
       connect.setUsername(username);
     }
@@ -601,23 +601,30 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
       r = completionTask;
     }
 
-    TopicAlias alias = serverTopicAliasMapping.find(normalisedName);
-    String destinationName = normalisedName;
-    if (alias != null) {
-      destinationName = "";
-    } else {
-      if (serverTopicAliasMapping.size() < serverTopicAliasMapping.getMaximum()) {
-        alias = serverTopicAliasMapping.create(destinationName);
+    // Alias registration and enqueue must be atomic with respect to alias reuse.
+    synchronized (serverTopicAliasMapping) {
+      TopicAlias alias = serverTopicAliasMapping.find(normalisedName);
+      String destinationName = normalisedName;
+      if (alias != null) {
+        destinationName = "";
+      } else {
+        if (serverTopicAliasMapping.size() < serverTopicAliasMapping.getMaximum()) {
+          alias = serverTopicAliasMapping.create(destinationName);
+        }
       }
+      boolean retain = retainedReplay || (subInfo.isRetainAsPublish() && message.isRetain());
+      Publish5 publish = new Publish5(message.getOpaqueData(), qos, packetId, destinationName, retain, qos.isSendPacketId() && packetIdManager.isExistingPacketId(packetId));
+      if (alias != null) {
+        publish.add(alias);
+      }
+      addProperties(message, publish, subscription);
+      publish.setCallback(r);
+      writeFrame(publish);
     }
-    boolean retain = retainedReplay || (subInfo.isRetainAsPublish() && message.isRetain());
-    Publish5 publish = new Publish5(message.getOpaqueData(), qos, packetId, destinationName, retain, qos.isSendPacketId() && packetIdManager.isExistingPacketId(packetId));
-    if (alias != null) {
-      publish.add(alias);
-    }
-    addProperties(message, publish, subscription);
-    publish.setCallback(r);
-    writeFrame(publish);
+  }
+
+  public void setOutboundTopicAliasMaximum(int maximum) {
+    serverTopicAliasMapping.setMaximum(maximum);
   }
 
   private boolean reconcileRecoveredDelivery(SubscribedEventManager subscription, long messageId, Runnable completion) {

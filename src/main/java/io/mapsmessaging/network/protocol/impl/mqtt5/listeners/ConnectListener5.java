@@ -241,6 +241,7 @@ public class ConnectListener5 extends PacketListener5 {
 
   private boolean parseProperties(MQTT5Protocol protocol, Connect5 connect, SessionContextBuilder scb) {
     boolean sendResponseInfo = false;
+    int topicAliasMaximum = 0;
     scb.setSessionExpiry(DefaultConstants.SESSION_TIME_OUT);
     scb.setReceiveMaximum(DefaultConstants.CLIENT_RECEIVE_MAXIMUM);
     scb.setPersistentSession(DefaultConstants.SESSION_TIME_OUT != 0);
@@ -260,7 +261,7 @@ public class ConnectListener5 extends PacketListener5 {
           break;
 
         case MessagePropertyFactory.TOPIC_ALIAS_MAXIMUM:
-          protocol.getServerTopicAliasMapping().setMaximum(((TopicAliasMaximum) property).getTopicAliasMaximum());
+          topicAliasMaximum = ((TopicAliasMaximum) property).getTopicAliasMaximum();
           break;
 
         case MessagePropertyFactory.REQUEST_RESPONSE_INFORMATION:
@@ -279,6 +280,7 @@ public class ConnectListener5 extends PacketListener5 {
           logger.log(ServerLogMessages.MQTT5_UNHANDLED_PROPERTY, property.toString());
       }
     }
+    protocol.setOutboundTopicAliasMaximum(topicAliasMaximum);
     return sendResponseInfo;
   }
 }

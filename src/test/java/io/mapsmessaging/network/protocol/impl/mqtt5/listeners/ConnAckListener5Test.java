@@ -27,7 +27,10 @@ import io.mapsmessaging.network.protocol.impl.mqtt5.MQTT5Protocol;
 import io.mapsmessaging.network.protocol.impl.mqtt.packet.MalformedException;
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.ConnAck5;
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.StatusCode;
+import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.TopicAliasMaximum;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -57,8 +60,9 @@ class ConnAckListener5Test {
     verify(protocol, never()).setConnected(true);
   }
 
-  @Test
-  void alreadyConnectedSessionIsResumedWithoutRecreatingIt() throws Exception {
+  @ParameterizedTest
+  @ValueSource(ints = {-1, 0, 1, 32767, 65535})
+  void alreadyConnectedSessionNegotiatesAliasLimitBeforeResuming(int maximum) throws Exception {
     MQTT5Protocol protocol = mock(MQTT5Protocol.class);
     Session session = mock(Session.class);
     EndPoint endPoint = mock(EndPoint.class);
@@ -66,8 +70,13 @@ class ConnAckListener5Test {
     when(protocol.recoverOutgoingDeliveries()).thenReturn(java.util.concurrent.CompletableFuture.completedFuture(null));
     when(protocol.isDeliverySessionActive(session)).thenReturn(true);
 
-    assertNull(new ConnAckListener5().handlePacket(new ConnAck5(), session, endPoint, protocol));
+    ConnAck5 connAck = new ConnAck5();
+    if (maximum >= 0) {
+      connAck.add(new TopicAliasMaximum(maximum));
+    }
+    assertNull(new ConnAckListener5().handlePacket(connAck, session, endPoint, protocol));
 
+    verify(protocol).setOutboundTopicAliasMaximum(Math.max(0, maximum));
     verify(session).resumeState();
     verify(protocol).setConnected(true);
     verify(endPoint, never()).close();

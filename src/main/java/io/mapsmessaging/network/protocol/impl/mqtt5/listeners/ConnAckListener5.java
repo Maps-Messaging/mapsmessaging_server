@@ -39,6 +39,7 @@ import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.MessagePro
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.MessagePropertyFactory;
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.ReceiveMaximum;
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.ServerKeepAlive;
+import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.TopicAliasMaximum;
 import io.mapsmessaging.network.protocol.transformation.ProtocolMessageTransformation;
 import io.mapsmessaging.network.protocol.transformation.TransformationManager;
 
@@ -50,6 +51,11 @@ public class ConnAckListener5 extends PacketListener5 {
   @Override
   public MQTTPacket5 handlePacket(MQTTPacket5 mqttPacket, Session session, EndPoint endPoint, Protocol protocol) throws MalformedException {
     MQTT5Protocol mqtt5Protocol = (MQTT5Protocol) protocol;
+    ConnAck5 connAck = (ConnAck5) mqttPacket;
+    if (connAck.getStatusCode() == StatusCode.SUCCESS) {
+      MessageProperty aliasMaximum = connAck.getProperties().get(MessagePropertyFactory.TOPIC_ALIAS_MAXIMUM);
+      mqtt5Protocol.setOutboundTopicAliasMaximum(aliasMaximum == null ? 0 : ((TopicAliasMaximum) aliasMaximum).getTopicAliasMaximum());
+    }
     if (mqtt5Protocol.getSession() != null) {
       Session activeSession = mqtt5Protocol.getSession();
       mqtt5Protocol.recoverOutgoingDeliveries().thenRun(() -> {
@@ -71,7 +77,6 @@ public class ConnAckListener5 extends PacketListener5 {
     String user = config.getUsername();
     String pass = config.getPassword();
 
-    ConnAck5 connAck = (ConnAck5) mqttPacket;
     if (connAck.getStatusCode() != StatusCode.SUCCESS) {
       logger.log(ServerLogMessages.MQTT5_CONNECTION_FAILED, connAck.getStatusCode());
       closeEndPoint(endPoint);

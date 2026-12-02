@@ -29,6 +29,7 @@ import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.Authentica
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.MessageProperty;
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.MessagePropertyFactory;
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.ReasonString;
+import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.TopicAliasMaximum;
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.UserProperty;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -459,6 +460,8 @@ class MQTT5ProtocolLifecycleCoverageTest {
         assertEquals(expectedPasswordValue, new String(connect.getPassword()));
       }
       assertEquals("client-1", connect.getSessionId());
+      TopicAliasMaximum maximum = assertInstanceOf(TopicAliasMaximum.class, connect.getProperties().get(MessagePropertyFactory.TOPIC_ALIAS_MAXIMUM));
+      assertEquals(fixture.protocol.getClientTopicAliasMapping().getMaximum(), maximum.getTopicAliasMaximum());
       verify(fixture.selectorTask).register(SelectionKey.OP_READ);
       verify(fixture.endPoint).completedConnection();
     } finally {
