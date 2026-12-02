@@ -162,6 +162,29 @@ class Mqtt311SemanticConformanceTest extends BaseTestConfig {
     }
   }
 
+  @Test
+  @ProtocolRequirement(specification = "MQTT-3.1.1", value = "MQTT-3.8.4-6", source = ProtocolRequirement.MQTT_311_SOURCE)
+  void outboundQosIsMinimumOfPublicationAndSubscription() throws Exception {
+    for (int subscriptionQos = 0; subscriptionQos <= 2; subscriptionQos++) {
+      for (int publicationQos = 0; publicationQos <= 2; publicationQos++) {
+        String destination = topic("effective-qos");
+        java.util.concurrent.atomic.AtomicReference<MqttMessage> received = new java.util.concurrent.atomic.AtomicReference<>();
+        try (CloseableMqtt311Client publisher = client();
+             CloseableMqtt311Client subscriber = client()) {
+          subscriber.setCallback(callback((name, message) -> received.set(message)));
+          connect(subscriber, true);
+          subscriber.subscribe(destination, subscriptionQos);
+          connect(publisher, true);
+          publisher.publish(destination, ("qos-" + publicationQos).getBytes(StandardCharsets.UTF_8), publicationQos, false);
+          WaitForState.waitFor(5, TimeUnit.SECONDS, () -> received.get() != null);
+          assertNotNull(received.get(), "Missing delivery for publication QoS " + publicationQos + ", subscription QoS " + subscriptionQos);
+          assertEquals(Math.min(publicationQos, subscriptionQos), received.get().getQos(),
+              "Incorrect delivery QoS for publication QoS " + publicationQos + ", subscription QoS " + subscriptionQos);
+        }
+      }
+    }
+  }
+
   private CloseableMqtt311Client client() throws Exception {
     return new CloseableMqtt311Client(URL, "mqtt311-" + UUID.randomUUID());
   }
