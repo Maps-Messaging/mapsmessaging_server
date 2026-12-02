@@ -37,8 +37,7 @@ public abstract class PublishMonitorPacket5 extends StatusPacket {
     this.reservedBits = reservedBits;
   }
 
-  protected PublishMonitorPacket5(byte fixedHeader, long remainingLen, Packet packet)
-      throws MalformedException, EndOfBufferException {
+  protected PublishMonitorPacket5(byte fixedHeader, long remainingLen, Packet packet) throws MalformedException, EndOfBufferException {
     super(fixedHeader >> 4);
     reservedBits = fixedHeader & 0xf;
     packetId = readShort(packet);

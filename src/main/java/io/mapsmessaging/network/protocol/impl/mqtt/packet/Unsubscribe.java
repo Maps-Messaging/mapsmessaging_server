@@ -38,11 +38,11 @@ public class Unsubscribe extends MQTTPacket {
     super(MQTTPacket.UNSUBSCRIBE);
     this.unsubscriptionList = unsubscriptionList;
   }
+
   public Unsubscribe(byte fixedHeader, long remainingLen, Packet packet) throws MalformedException {
     super(MQTTPacket.UNSUBSCRIBE);
     if ((fixedHeader & 0xf) != 2) {
-      throw new MalformedException(
-          "Unsubscribe Fixed Header bits 3,2,1,0 must be set as 0,0,1,0  as per the specification :[MQTT-3.10.1-1]");
+      throw new MalformedException("Unsubscribe Fixed Header bits 3,2,1,0 must be set as 0,0,1,0  as per the specification :[MQTT-3.10.1-1]");
     }
     messageId = readShort(packet);
     unsubscriptionList = new ArrayList<>();
@@ -53,8 +53,7 @@ public class Unsubscribe extends MQTTPacket {
       position += topicFilter.length() + 2; // 2 for the length of the string
     }
     if (unsubscriptionList.isEmpty()) {
-      throw new MalformedException(
-          "Unsubscribe request must have at least 1 topic / qos entry as per [MQTT-3.10.3-2]");
+      throw new MalformedException("Unsubscribe request must have at least 1 topic / qos entry as per [MQTT-3.10.3-2]");
     }
   }
 
@@ -79,13 +78,13 @@ public class Unsubscribe extends MQTTPacket {
 
   public int packFrame(Packet packet) {
     int position = 2;
-    for(String unsubscription : unsubscriptionList) {
+    for (String unsubscription : unsubscriptionList) {
       position += unsubscription.length() + 2;
     }
     packControlByte(packet, 2);
     writeVariableInt(packet, position);
     writeShort(packet, messageId);
-    for(String unsubscription : unsubscriptionList) {
+    for (String unsubscription : unsubscriptionList) {
       writeUTF8(packet, unsubscription);
     }
 

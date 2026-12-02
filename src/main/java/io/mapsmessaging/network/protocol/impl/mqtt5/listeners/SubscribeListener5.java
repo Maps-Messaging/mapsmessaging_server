@@ -69,8 +69,7 @@ public class SubscribeListener5 extends PacketListener5 {
     String selector = null;
     if (mqttPacket.getProperties() != null) {
       for (MessageProperty property : mqttPacket.getProperties().values()) {
-        if (property instanceof UserProperty userProperty
-            && userProperty.getUserPropertyName().equalsIgnoreCase("selector")) {
+        if (property instanceof UserProperty userProperty && userProperty.getUserPropertyName().equalsIgnoreCase("selector")) {
           selector = userProperty.getUserPropertyValue();
         }
       }

@@ -28,9 +28,9 @@ import lombok.Getter;
 public class SubAck5 extends MQTTPacket5 {
 
   @Getter
-  private int packetId;
+  private final int packetId;
   @Getter
-  private StatusCode[] result;
+  private final StatusCode[] result;
 
   public SubAck5(int packetId, StatusCode[] result) {
     super(MQTTPacket.SUBACK);

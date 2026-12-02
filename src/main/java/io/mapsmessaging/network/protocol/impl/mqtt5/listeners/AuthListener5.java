@@ -26,15 +26,12 @@ import io.mapsmessaging.network.protocol.Protocol;
 import io.mapsmessaging.network.protocol.impl.mqtt.packet.MalformedException;
 import io.mapsmessaging.network.protocol.impl.mqtt5.AuthenticationContext;
 import io.mapsmessaging.network.protocol.impl.mqtt5.MQTT5Protocol;
-import io.mapsmessaging.network.protocol.impl.mqtt5.packet.Auth5;
-import io.mapsmessaging.network.protocol.impl.mqtt5.packet.ConnAck5;
-import io.mapsmessaging.network.protocol.impl.mqtt5.packet.Connect5;
-import io.mapsmessaging.network.protocol.impl.mqtt5.packet.MQTTPacket5;
-import io.mapsmessaging.network.protocol.impl.mqtt5.packet.StatusCode;
+import io.mapsmessaging.network.protocol.impl.mqtt5.packet.*;
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.AuthenticationData;
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.AuthenticationMethod;
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.MessagePropertyFactory;
 import io.mapsmessaging.utilities.threads.SimpleTaskScheduler;
+
 import java.io.IOException;
 import java.util.concurrent.TimeUnit;
 
@@ -73,19 +70,13 @@ public class AuthListener5 extends PacketListener5 {
     ConnAck5 connAck = new ConnAck5();
     connAck.setStatusCode(StatusCode.BAD_AUTHENTICATION_METHOD);
     connAck.getProperties().add(authMethod);
-    connAck.setCallback(
-        () ->
-            SimpleTaskScheduler.getInstance()
-                .schedule(
-                    () -> {
-                      try {
-                        protocol.close();
-                      } catch (IOException e) {
-                        logger.log(ServerLogMessages.END_POINT_CLOSE_EXCEPTION, e);
-                      }
-                    },
-                    100,
-                    TimeUnit.MILLISECONDS));
+    connAck.setCallback(() -> SimpleTaskScheduler.getInstance().schedule(() -> {
+      try {
+        protocol.close();
+      } catch (IOException e) {
+        logger.log(ServerLogMessages.END_POINT_CLOSE_EXCEPTION, e);
+      }
+    }, 100, TimeUnit.MILLISECONDS));
 
     return connAck;
   }
@@ -103,19 +94,13 @@ public class AuthListener5 extends PacketListener5 {
       ConnAck5 connAck = new ConnAck5();
       connAck.setStatusCode(StatusCode.BAD_USERNAME_PASSWORD);
       connAck.getProperties().add(context.getAuthenticationMethod());
-      connAck.setCallback(
-          () ->
-              SimpleTaskScheduler.getInstance()
-                  .schedule(
-                      () -> {
-                        try {
-                          protocol.close();
-                        } catch (IOException closeException) {
-                          logger.log(ServerLogMessages.END_POINT_CLOSE_EXCEPTION, closeException);
-                        }
-                      },
-                      100,
-                      TimeUnit.MILLISECONDS));
+      connAck.setCallback(() -> SimpleTaskScheduler.getInstance().schedule(() -> {
+        try {
+          protocol.close();
+        } catch (IOException closeException) {
+          logger.log(ServerLogMessages.END_POINT_CLOSE_EXCEPTION, closeException);
+        }
+      }, 100, TimeUnit.MILLISECONDS));
       return connAck;
     }
 

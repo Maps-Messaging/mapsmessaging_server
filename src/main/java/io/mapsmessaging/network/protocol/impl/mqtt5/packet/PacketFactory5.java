@@ -62,8 +62,7 @@ public class PacketFactory5 {
     return create(packetId, fixedHeader, remainingLen, packet);
   }
 
-  protected MQTTPacket5 create(int packetId, byte fixedHeader, long remainingLen, Packet packet)
-      throws MalformedException, EndOfBufferException {
+  protected MQTTPacket5 create(int packetId, byte fixedHeader, long remainingLen, Packet packet) throws MalformedException, EndOfBufferException {
     return switch (packetId) {
       case MQTTPacket.PUBLISH -> new Publish5(fixedHeader, remainingLen, packet, protocolImpl.getMaxBufferSize());
       case MQTTPacket5.AUTH -> new Auth5(fixedHeader, remainingLen, packet);

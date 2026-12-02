@@ -34,14 +34,11 @@ import java.util.Map;
 public class AuthenticationContext implements AutoCloseable {
 
   @Getter
+  private final String authMethod;
+  private final SaslAuthenticationMechanism mechanism;
+  @Getter
   @Setter
   private AuthenticationMethod authenticationMethod;
-
-  @Getter
-  private final String authMethod;
-
-  private final SaslAuthenticationMechanism mechanism;
-
   @Getter
   @Setter
   private MQTTPacket5 connectMsg;
@@ -55,12 +52,12 @@ public class AuthenticationContext implements AutoCloseable {
     mechanism = new SaslAuthenticationMechanism(authMethod, serverName, protocol, props, properties);
   }
 
-  public void setFinalAuthenticationData(byte[] data) {
-    finalAuthenticationData = data == null ? null : data.clone();
-  }
-
   public byte[] getFinalAuthenticationData() {
     return finalAuthenticationData == null ? null : finalAuthenticationData.clone();
+  }
+
+  public void setFinalAuthenticationData(byte[] data) {
+    finalAuthenticationData = data == null ? null : data.clone();
   }
 
   public byte[] evaluateResponse(byte[] authenticationData) throws IOException {
@@ -77,7 +74,8 @@ public class AuthenticationContext implements AutoCloseable {
 
   @Override
   public void close() throws IOException {
-    if (finalAuthenticationData != null) java.util.Arrays.fill(finalAuthenticationData, (byte) 0);
+    if (finalAuthenticationData != null)
+      java.util.Arrays.fill(finalAuthenticationData, (byte) 0);
     finalAuthenticationData = null;
     mechanism.close();
   }

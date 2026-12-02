@@ -41,7 +41,8 @@ import java.util.List;
  */
 
 // Between MQTT 3/4 and 5 there is duplicate code base, yes this is by design
-@java.lang.SuppressWarnings("common-java:DuplicatedBlocks") // MQTT 3/4 and MQTT5 share a lot in common, however, the changes don't make it easy to extend.
+@java.lang.SuppressWarnings("common-java:DuplicatedBlocks")
+// MQTT 3/4 and MQTT5 share a lot in common, however, the changes don't make it easy to extend.
 @Getter
 public class Subscribe5 extends MQTTPacket5 {
 
@@ -49,7 +50,7 @@ public class Subscribe5 extends MQTTPacket5 {
   @Setter
   private int messageId;
 
-  public Subscribe5(){
+  public Subscribe5() {
     super(MQTTPacket.SUBSCRIBE);
     subscriptionList = new ArrayList<>();
     messageId = 0;
@@ -97,8 +98,7 @@ public class Subscribe5 extends MQTTPacket5 {
     return subscriptionIdValue;
   }
 
-  private SubscriptionInfo readSubscription(Packet packet, SubscriptionIdentifier subscriptionIdValue)
-      throws MalformedException, EndOfBufferException {
+  private SubscriptionInfo readSubscription(Packet packet, SubscriptionIdentifier subscriptionIdValue) throws MalformedException, EndOfBufferException {
     String topicFilter = readUTF8(packet);
     MqttTopicFilterValidator.validate(topicFilter);
     int options = packet.get() & 0xff;
@@ -114,8 +114,7 @@ public class Subscribe5 extends MQTTPacket5 {
     QualityOfService qos = QualityOfService.getInstance(qosValue);
     boolean retainAsPublish = (options & 0x08) != 0;
     RetainHandler retainHandling = RetainHandler.getInstance(retainValue);
-    return new SubscriptionInfo(topicFilter, qos, retainHandling,
-        noLocal, retainAsPublish, subscriptionIdValue);
+    return new SubscriptionInfo(topicFilter, qos, retainHandling, noLocal, retainAsPublish, subscriptionIdValue);
   }
 
   public int getMessageId() {

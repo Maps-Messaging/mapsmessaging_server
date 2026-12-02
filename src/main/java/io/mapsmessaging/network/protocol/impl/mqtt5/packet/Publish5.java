@@ -28,9 +28,10 @@ import io.mapsmessaging.network.protocol.impl.mqtt.packet.MalformedException;
 import io.mapsmessaging.network.protocol.impl.mqtt5.DefaultConstants;
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.MessageProperty;
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.SubscriptionIdentifier;
+import lombok.Getter;
+
 import java.nio.ByteBuffer;
 import java.util.Collection;
-import lombok.Getter;
 
 /**
  * https://docs.oasis-open.org/mqtt/mqtt/v5.0/os/mqtt-v5.0-os.html#_Toc3901100
@@ -65,8 +66,7 @@ public class Publish5 extends MQTTPacket5 implements ServerPublishPacket {
     destinationName = destination;
   }
 
-  public Publish5(byte fixedHeader, long remainingLen, Packet packet, long maximumBufferSize)
-      throws MalformedException, EndOfBufferException {
+  public Publish5(byte fixedHeader, long remainingLen, Packet packet, long maximumBufferSize) throws MalformedException, EndOfBufferException {
     super(PUBLISH);
     retain = (fixedHeader & 1) != 0;
     qos = QualityOfService.getInstance((fixedHeader >> 1) & 3);
@@ -104,8 +104,7 @@ public class Publish5 extends MQTTPacket5 implements ServerPublishPacket {
 
   @Override
   public MessageProperties add(MessageProperty property) {
-    if (property instanceof SubscriptionIdentifier subscriptionIdentifier
-        && subscriptionIdentifier.getSubscriptionIdentifier() <= 0) {
+    if (property instanceof SubscriptionIdentifier subscriptionIdentifier && subscriptionIdentifier.getSubscriptionIdentifier() <= 0) {
       return getProperties();
     }
     return super.add(property);
@@ -122,17 +121,7 @@ public class Publish5 extends MQTTPacket5 implements ServerPublishPacket {
   @Override
   public String toString() {
     StringBuilder sb = new StringBuilder();
-    sb.append("MQTTv5 Publish[Destination:")
-        .append(destinationName)
-        .append(" QoS:")
-        .append(qos)
-        .append(" Retain:")
-        .append(retain)
-        .append(" Packet Id:")
-        .append(packetId)
-        .append(" Payload Size:")
-        .append(payload.length)
-        .append("]");
+    sb.append("MQTTv5 Publish[Destination:").append(destinationName).append(" QoS:").append(qos).append(" Retain:").append(retain).append(" Packet Id:").append(packetId).append(" Payload Size:").append(payload.length).append("]");
 
     sb.append("<Properties: ");
     Collection<MessageProperty> propertyList = getProperties().values();
@@ -143,7 +132,7 @@ public class Publish5 extends MQTTPacket5 implements ServerPublishPacket {
     return sb.toString();
   }
 
-  private long packHeader(Packet packet){
+  private long packHeader(Packet packet) {
     //
     // Pack the header
     //
@@ -183,11 +172,11 @@ public class Publish5 extends MQTTPacket5 implements ServerPublishPacket {
   @Override
   public Packet[] packAdvancedFrame(Packet packet) {
     packHeader(packet);
-    if(payload.length < packet.available()) {
+    if (payload.length < packet.available()) {
       packet.put(payload);
       return new Packet[]{packet};
     }
     Packet payloadPacket = new Packet(ByteBuffer.wrap(payload));
-    return new Packet[]{packet, payloadPacket };
+    return new Packet[]{packet, payloadPacket};
   }
 }

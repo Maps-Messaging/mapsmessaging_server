@@ -67,7 +67,7 @@ public class Connect5 extends MQTTPacket5 {
 
   private String sessionId;
 
-  public Connect5(){
+  public Connect5() {
     super(CONNECT);
     protocolLevel = 5;
     cleanSession = false;
@@ -115,8 +115,7 @@ public class Connect5 extends MQTTPacket5 {
     // BYTE 8
     byte connectFlag = packet.get();
     if ((connectFlag & 0x1) != 0) {
-      throw new MalformedException(
-          "The Server MUST validate that the reserved flag in the CONNECT Control Packet is set to zero and disconnect the Client if it is not zero [MQTT-3.1.2-3]");
+      throw new MalformedException("The Server MUST validate that the reserved flag in the CONNECT Control Packet is set to zero and disconnect the Client if it is not zero [MQTT-3.1.2-3]");
     }
 
     cleanSession = (connectFlag & 0x2) != 0; // Bit 1
@@ -145,12 +144,10 @@ public class Connect5 extends MQTTPacket5 {
 
     loadProperties(packet);
     MessageProperty receiveMaximum = getProperties().get(MessagePropertyFactory.RECEIVE_MAXIMUM);
-    if (receiveMaximum instanceof ReceiveMaximum receive
-        && receive.getReceiveMaximum() == 0) {
+    if (receiveMaximum instanceof ReceiveMaximum receive && receive.getReceiveMaximum() == 0) {
       throw new MalformedException("MQTT 5 Receive Maximum must not be zero [MQTT-3.1.2.11.3]");
     }
-    if (getProperties().duplicates().stream()
-        .anyMatch(property -> property.getId() == MessagePropertyFactory.RECEIVE_MAXIMUM)) {
+    if (getProperties().duplicates().stream().anyMatch(property -> property.getId() == MessagePropertyFactory.RECEIVE_MAXIMUM)) {
       throw new MalformedException("MQTT 5 Receive Maximum property must not repeat [MQTT-3.1.2.11.3]");
     }
 
@@ -191,11 +188,11 @@ public class Connect5 extends MQTTPacket5 {
     }
   }
 
-  public boolean hasUsername(){
+  public boolean hasUsername() {
     return username != null && !username.isEmpty() && !username.isBlank();
   }
 
-  public boolean hasPassword(){
+  public boolean hasPassword() {
     return password != null && password.length > 0;
   }
 
@@ -207,15 +204,7 @@ public class Connect5 extends MQTTPacket5 {
     sb.append(" KeepAlive:").append(keepAlive);
     sb.append(" WillFlag:").append(willFlag);
     if (willFlag) {
-      sb.append("< QoS")
-          .append(willQOS)
-          .append(" Topic")
-          .append(willTopic)
-          .append(" Length:")
-          .append(willMsg.length)
-          .append(" Retain:")
-          .append(willRetain)
-          .append(">");
+      sb.append("< QoS").append(willQOS).append(" Topic").append(willTopic).append(" Length:").append(willMsg.length).append(" Retain:").append(willRetain).append(">");
     }
     sb.append("Username Flag:").append(hasUsername());
     if (hasUsername()) {

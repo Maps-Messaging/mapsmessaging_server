@@ -56,8 +56,7 @@ public abstract class MQTTPacket implements ServerPacket {
     controlPacketId = id;
   }
 
-  public static long readVariableInt(Packet packet)
-      throws MalformedException, EndOfBufferException {
+  public static long readVariableInt(Packet packet) throws MalformedException, EndOfBufferException {
     long value = 0;
     for (int index = 0; index < 4; index++) {
       if (packet.available() == 0) {
@@ -117,11 +116,7 @@ public abstract class MQTTPacket implements ServerPacket {
 
   private static String decodeUtf8(byte[] bytes) throws MalformedException {
     try {
-      String text = StandardCharsets.UTF_8.newDecoder()
-          .onMalformedInput(CodingErrorAction.REPORT)
-          .onUnmappableCharacter(CodingErrorAction.REPORT)
-          .decode(ByteBuffer.wrap(bytes))
-          .toString();
+      String text = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString();
       if (text.indexOf('\0') >= 0) {
         throw new MalformedException("UTF-8 String must not contain U+0000 characters [MQTT-1.5.3-2]");
       }

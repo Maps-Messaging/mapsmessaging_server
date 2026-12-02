@@ -19,25 +19,14 @@
 
 package io.mapsmessaging.network.protocol.impl.mqtt;
 
-import io.mapsmessaging.storage.delivery.PacketIdDelivery;
-import io.mapsmessaging.storage.delivery.PacketIdAllocation;
-
 import io.mapsmessaging.api.SubscribedEventManager;
+import io.mapsmessaging.storage.delivery.PacketIdAllocation;
+import io.mapsmessaging.storage.delivery.PacketIdDelivery;
 import io.mapsmessaging.storage.delivery.PacketIdStore;
+
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.util.ArrayDeque;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.IdentityHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Queue;
-import java.util.Set;
-import java.util.TreeMap;
+import java.util.*;
 
 public class PacketIdManager {
 
@@ -48,16 +37,13 @@ public class PacketIdManager {
   private final Queue<SubscribedEventManager> waiters;
   private final Set<SubscribedEventManager> waiting;
   private final int maxPacketIdentifier;
-
-  private PacketIdStore deliveryStore;
   private final Set<Integer> existingPacketIds = new HashSet<>();
   private final Map<Integer, Integer> runtimeQos = new HashMap<>();
   private final Set<Integer> runtimePubComp = new HashSet<>();
   private final Set<Integer> controlIds = new HashSet<>();
-
   private final Map<Integer, PacketIdDelivery> deliveryIdentities = new HashMap<>();
   private final Set<PacketIdDelivery> completedRecovery = new LinkedHashSet<>();
-
+  private PacketIdStore deliveryStore;
   private int packetId;
   private int maximumOutstanding;
   private int reservedSlots;
@@ -75,11 +61,16 @@ public class PacketIdManager {
     maximumOutstanding = this.maxPacketIdentifier;
   }
 
+  public static String deliveryKey(SubscribedEventManager subscription) {
+    return subscription.getDeliveryKey();
+  }
+
   public synchronized void close() {
     if (deliveryStore != null) {
       for (int identifier : controlIds) {
-        try { deliveryStore.releaseReservedPacketId(identifier); }
-        catch (IllegalStateException closedStore) {
+        try {
+          deliveryStore.releaseReservedPacketId(identifier);
+        } catch (IllegalStateException closedStore) {
           /* A retired endpoint may close after its session owner. */
         }
       }
@@ -98,7 +89,9 @@ public class PacketIdManager {
     notifyAll();
   }
 
-  /** Borrow session state; manager close must not close or clear persistent deliveries. */
+  /**
+   * Borrow session state; manager close must not close or clear persistent deliveries.
+   */
   public synchronized void bindStore(PacketIdStore store) {
     if (store == null) {
       return;
@@ -123,14 +116,11 @@ public class PacketIdManager {
     }
   }
 
-  public static String deliveryKey(SubscribedEventManager subscription) {
-    return subscription.getDeliveryKey();
-  }
-
   public synchronized Integer getPacketIdentifier(SubscribedEventManager subscription, long messageId) {
     if (deliveryStore != null) {
-      try { return deliveryStore.getPacketId(deliveryKey(subscription), messageId); }
-      catch (IOException failure) {
+      try {
+        return deliveryStore.getPacketId(deliveryKey(subscription), messageId);
+      } catch (IOException failure) {
         throw new UncheckedIOException(failure);
       }
     }
@@ -147,27 +137,37 @@ public class PacketIdManager {
     return deliveryIdentities.get(identifier);
   }
 
-  public synchronized boolean hasDeliveryStore() { return deliveryStore != null; }
+  public synchronized boolean hasDeliveryStore() {
+    return deliveryStore != null;
+  }
 
   public synchronized int getPacketQos(int identifier) {
     if (deliveryStore == null) {
       return runtimeQos.getOrDefault(identifier, 0);
     }
-    try { return deliveryStore.getQos(identifier); }
-    catch (IOException failure) {
+    try {
+      return deliveryStore.getQos(identifier);
+    } catch (IOException failure) {
       throw new UncheckedIOException(failure);
     }
   }
 
   public synchronized void setPacketQos(int identifier, int qos) {
-    if (deliveryStore == null) { runtimeQos.put(identifier, qos); return; }
-    try { deliveryStore.setQos(identifier, qos); deliveryStore.flush(); }
-    catch (IOException failure) {
+    if (deliveryStore == null) {
+      runtimeQos.put(identifier, qos);
+      return;
+    }
+    try {
+      deliveryStore.setQos(identifier, qos);
+      deliveryStore.flush();
+    } catch (IOException failure) {
       throw new UncheckedIOException(failure);
     }
   }
 
-  /** Reconciles broker interest that arrives after a restored PUBREL already completed. */
+  /**
+   * Reconciles broker interest that arrives after a restored PUBREL already completed.
+   */
   public synchronized boolean consumeCompletedRecovery(SubscribedEventManager subscription, long messageId) {
     return completedRecovery.remove(new PacketIdDelivery(deliveryKey(subscription), messageId));
   }
@@ -175,16 +175,22 @@ public class PacketIdManager {
   public synchronized boolean tryAcquireSendSlot(SubscribedEventManager subscription, long messageId) {
     if (subscription != null) {
       Integer existing = getPacketIdentifier(subscription, messageId);
-      if ((existing != null && outstandingPacketId.containsKey(existing))
-          || completedRecovery.contains(new PacketIdDelivery(deliveryKey(subscription), messageId))) return true;
+      if ((existing != null && outstandingPacketId.containsKey(existing)) || completedRecovery.contains(new PacketIdDelivery(deliveryKey(subscription), messageId)))
+        return true;
     }
     return tryAcquireSendSlot(subscription);
   }
 
-  /** Called after engine retirement, outside the store monitor; never clears a reused identifier. */
-  public void retireDelivery(String key, long messageId) { retireDeliveries(key, messageId); }
+  /**
+   * Called after engine retirement, outside the store monitor; never clears a reused identifier.
+   */
+  public void retireDelivery(String key, long messageId) {
+    retireDeliveries(key, messageId);
+  }
 
-  public void retireDeliveries(String key) { retireDeliveries(key, null); }
+  public void retireDeliveries(String key) {
+    retireDeliveries(key, null);
+  }
 
   private void retireDeliveries(String key, Long messageId) {
     SubscribedEventManager wake;
@@ -195,7 +201,8 @@ public class PacketIdManager {
         if (identity.topic().equals(key) && (messageId == null || identity.messageId() == messageId)) {
           try {
             Integer current = deliveryStore == null ? null : deliveryStore.getPacketId(identity.topic(), identity.messageId());
-            if (current == null || !current.equals(entry.getKey())) identifiers.add(entry.getKey());
+            if (current == null || !current.equals(entry.getKey()))
+              identifiers.add(entry.getKey());
           } catch (IOException retiredStore) {
             /* Retirement may race closure of the old endpoint's store. */
           }
@@ -214,22 +221,30 @@ public class PacketIdManager {
     resume(wake);
   }
 
-  public synchronized boolean isExistingPacketId(int identifier) { return existingPacketIds.contains(identifier); }
+  public synchronized boolean isExistingPacketId(int identifier) {
+    return existingPacketIds.contains(identifier);
+  }
 
   public synchronized boolean isAwaitingPubComp(int identifier) {
     if (deliveryStore == null) {
       return runtimePubComp.contains(identifier);
     }
-    try { return deliveryStore.getStage(identifier) == 1; }
-    catch (IOException failure) {
+    try {
+      return deliveryStore.getStage(identifier) == 1;
+    } catch (IOException failure) {
       throw new UncheckedIOException(failure);
     }
   }
 
   public synchronized void markAwaitingPubComp(int identifier) {
-    if (deliveryStore == null) { runtimePubComp.add(identifier); return; }
-    try { deliveryStore.setStage(identifier, 1); deliveryStore.flush(); }
-    catch (IOException failure) {
+    if (deliveryStore == null) {
+      runtimePubComp.add(identifier);
+      return;
+    }
+    try {
+      deliveryStore.setStage(identifier, 1);
+      deliveryStore.flush();
+    } catch (IOException failure) {
       throw new UncheckedIOException(failure);
     }
   }
@@ -245,15 +260,20 @@ public class PacketIdManager {
         PacketIdentifierMap mapping = entry.getValue();
         if (mapping.getSubscription() == subscription && mapping.getMessageId() == messageId) {
           PacketIdDelivery identity = deliveryIdentities.get(entry.getKey());
-          if (identity != null) key = identity.topic();
-          else if (deliveryStore == null) { completePacketId(entry.getKey()); return; }
+          if (identity != null)
+            key = identity.topic();
+          else if (deliveryStore == null) {
+            completePacketId(entry.getKey());
+            return;
+          }
           break;
         }
       }
       if (deliveryStore == null) {
         return;
       }
-      if (key == null && subscription.getContext() != null) key = deliveryKey(subscription);
+      if (key == null && subscription.getContext() != null)
+        key = deliveryKey(subscription);
       if (key == null) {
         return;
       }
@@ -321,7 +341,9 @@ public class PacketIdManager {
     return nextPacketIdentifier(subscription, messageId, 0);
   }
 
-  /** Allocation and original QoS share one durable flush before transmission. */
+  /**
+   * Allocation and original QoS share one durable flush before transmission.
+   */
   public int nextPacketIdentifier(SubscribedEventManager subscription, long messageId, int qos) {
     synchronized (this) {
       if (deliveryStore != null) {
@@ -339,15 +361,20 @@ public class PacketIdManager {
             }
           }
           PacketIdAllocation allocation = deliveryStore.allocate(key, messageId);
-          if (qos > 0) deliveryStore.setQos(allocation.packetId(), qos);
+          if (qos > 0)
+            deliveryStore.setQos(allocation.packetId(), qos);
           deliveryStore.flush();
           int identifier = allocation.packetId();
-          if (allocation.existing()) existingPacketIds.add(identifier); else existingPacketIds.remove(identifier);
+          if (allocation.existing())
+            existingPacketIds.add(identifier);
+          else
+            existingPacketIds.remove(identifier);
           PacketIdDelivery identity = new PacketIdDelivery(key, messageId);
-          List<Integer> stale = deliveryIdentities.entrySet().stream().filter(entry -> entry.getKey() != identifier && entry.getValue().equals(identity))
-              .map(Map.Entry::getKey).toList();
+          List<Integer> stale = deliveryIdentities.entrySet().stream().filter(entry -> entry.getKey() != identifier && entry.getValue().equals(identity)).map(Map.Entry::getKey).toList();
           for (int retired : stale) {
-            deliveryIdentities.remove(retired); outstandingPacketId.remove(retired); existingPacketIds.remove(retired);
+            deliveryIdentities.remove(retired);
+            outstandingPacketId.remove(retired);
+            existingPacketIds.remove(retired);
           }
           outstandingPacketId.put(identifier, new PacketIdentifierMap(identifier, subscription, messageId));
           deliveryIdentities.put(identifier, new PacketIdDelivery(key, messageId));
@@ -376,15 +403,19 @@ public class PacketIdManager {
       int retVal = nextAvailablePacketIdentifier();
       PacketIdentifierMap state = new PacketIdentifierMap(retVal, subscription, messageId);
       outstandingPacketId.put(retVal, state);
-      if (qos > 0) runtimeQos.put(retVal, qos);
+      if (qos > 0)
+        runtimeQos.put(retVal, qos);
       return retVal;
     }
   }
 
   public synchronized int nextPacketIdentifier() {
     if (deliveryStore != null) {
-      try { int identifier = deliveryStore.reservePacketId(); controlIds.add(identifier); return identifier; }
-      catch (IOException failure) {
+      try {
+        int identifier = deliveryStore.reservePacketId();
+        controlIds.add(identifier);
+        return identifier;
+      } catch (IOException failure) {
         throw new UncheckedIOException(failure);
       }
     }
@@ -424,20 +455,20 @@ public class PacketIdManager {
       if (deliveryStore != null) {
         try {
           if (controlIds.contains(id)) {
-            try { deliveryStore.releaseReservedPacketId(id); }
-            catch (IllegalStateException closedStore) {
+            try {
+              deliveryStore.releaseReservedPacketId(id);
+            } catch (IllegalStateException closedStore) {
               /* Connection-scoped reservation was already released by owner close. */
             }
-          }
-          else {
+          } else {
             PacketIdDelivery identity = deliveryIdentities.get(id);
             boolean awaitingPubComp = deliveryStore.getStage(id) == 1;
-            if (identity != null && Integer.valueOf(id).equals(deliveryStore.getPacketId(identity.topic(), identity.messageId()))
-                && deliveryStore.clear(identity.topic(), identity.messageId())) {
+            if (identity != null && Integer.valueOf(id).equals(deliveryStore.getPacketId(identity.topic(), identity.messageId())) && deliveryStore.clear(identity.topic(), identity.messageId())) {
               deliveryStore.flush();
               if (awaitingPubComp) {
                 completedRecovery.add(identity);
-                if (completedRecovery.size() > maxPacketIdentifier) completedRecovery.remove(completedRecovery.iterator().next());
+                if (completedRecovery.size() > maxPacketIdentifier)
+                  completedRecovery.remove(completedRecovery.iterator().next());
               }
             }
           }
@@ -474,8 +505,7 @@ public class PacketIdManager {
   }
 
   private boolean hasPublishCapacity() {
-    return outstandingPacketId.size() + reservedSlots < maximumOutstanding
-        && outstandingPacketId.size() < maxPacketIdentifier;
+    return outstandingPacketId.size() + reservedSlots < maximumOutstanding && outstandingPacketId.size() < maxPacketIdentifier;
   }
 
   private void reserve(SubscribedEventManager subscription) {

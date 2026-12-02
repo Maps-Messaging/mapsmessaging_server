@@ -61,8 +61,7 @@ public class Publish extends MQTTPacket implements ServerPublishPacket {
     destinationName = destination;
   }
 
-  public Publish(byte fixedHeader, long remainingLen, Packet packet, long maximumBufferSize)
-      throws MalformedException {
+  public Publish(byte fixedHeader, long remainingLen, Packet packet, long maximumBufferSize) throws MalformedException {
     super(PUBLISH);
     retain = (fixedHeader & 1) != 0;
     qos = QualityOfService.getInstance(((fixedHeader >> 1) & 3));
@@ -93,10 +92,7 @@ public class Publish extends MQTTPacket implements ServerPublishPacket {
     if (destinationName.isEmpty()) {
       throw new MalformedException("Topic name must be present Reference: [MQTT-3.3.2-1]");
     }
-    if (!topicAllowed(destinationName) ||
-        destinationName.contains("..") ||
-        destinationName.contains("//") ||
-        destinationName.toLowerCase().startsWith("$sys")) {
+    if (!topicAllowed(destinationName) || destinationName.contains("..") || destinationName.contains("//") || destinationName.toLowerCase().startsWith("$sys")) {
       throw new MalformedException("Destination name must not contain wildcards Reference: [MQTT-3.3.2-2]");
     }
   }
@@ -116,20 +112,10 @@ public class Publish extends MQTTPacket implements ServerPublishPacket {
 
   @Override
   public String toString() {
-    return "MQTT Publish[Destination:"
-        + destinationName
-        + " QoS:"
-        + qos
-        + " Retain:"
-        + retain
-        + "Packet Id:"
-        + packetId
-        + " Payload Size:"
-        + payload.length
-        + "]";
+    return "MQTT Publish[Destination:" + destinationName + " QoS:" + qos + " Retain:" + retain + "Packet Id:" + packetId + " Payload Size:" + payload.length + "]";
   }
 
-  private long packHeader(Packet packet){
+  private long packHeader(Packet packet) {
     //
     // Pack the header
     //
@@ -168,11 +154,11 @@ public class Publish extends MQTTPacket implements ServerPublishPacket {
   @SuppressWarnings("javabugs:S2259") // Both constructors initialize the final payload; null input becomes an empty array.
   public Packet[] packAdvancedFrame(Packet packet) {
     packHeader(packet);
-    if(payload.length < packet.available()) {
+    if (payload.length < packet.available()) {
       packet.put(payload);
       return new Packet[]{packet};
     }
     Packet payloadPacket = new Packet(ByteBuffer.wrap(payload));
-    return new Packet[]{packet, payloadPacket };
+    return new Packet[]{packet, payloadPacket};
   }
 }

@@ -58,8 +58,7 @@ public class PacketFactory {
     return create(packetId, fixedHeader, remainingLen, packet);
   }
 
-  protected MQTTPacket create(int packetId, byte fixedHeader, long remainingLen, Packet packet)
-      throws MalformedException, EndOfBufferException {
+  protected MQTTPacket create(int packetId, byte fixedHeader, long remainingLen, Packet packet) throws MalformedException, EndOfBufferException {
 
     if (protocolImpl.getEndPoint().isClient()) {
       return createClientPacket(packetId, fixedHeader, remainingLen, packet);

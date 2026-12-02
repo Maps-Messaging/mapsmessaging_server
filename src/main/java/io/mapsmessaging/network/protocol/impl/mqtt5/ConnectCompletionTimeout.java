@@ -23,11 +23,11 @@ import io.mapsmessaging.network.protocol.Protocol;
 
 import java.io.IOException;
 
-public class ConnectCompletionTimeout implements Runnable{
+public class ConnectCompletionTimeout implements Runnable {
 
   private final Protocol protocol;
 
-  public ConnectCompletionTimeout(Protocol protocol){
+  public ConnectCompletionTimeout(Protocol protocol) {
     this.protocol = protocol;
   }
 

@@ -41,7 +41,5 @@ public abstract class PacketListener {
     }
   }
 
-  public abstract MQTTPacket handlePacket(
-      MQTTPacket mqttPacket, Session session, EndPoint endPoint, Protocol protocol)
-      throws MalformedException;
+  public abstract MQTTPacket handlePacket(MQTTPacket mqttPacket, Session session, EndPoint endPoint, Protocol protocol) throws MalformedException;
 }

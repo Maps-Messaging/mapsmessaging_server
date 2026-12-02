@@ -37,6 +37,24 @@ public abstract class MQTTPacket5 extends MQTTPacket {
     properties = new MessageProperties();
   }
 
+  public static void packProperties(Packet packet, MessageProperties props, long len) {
+    writeVariableInt(packet, len);
+    if (len != 0) {
+      for (MessageProperty property : props.values()) {
+        packet.put((byte) property.getId());
+        property.pack(packet);
+      }
+    }
+  }
+
+  public static int propertiesSize(MessageProperties props) {
+    int size = 0;
+    for (MessageProperty property : props.values()) {
+      size += 1 + property.getSize(); // +1 for the byte identifier
+    }
+    return size;
+  }
+
   public MessageProperties add(MessageProperty property) {
     properties.add(property);
     return properties;
@@ -46,13 +64,16 @@ public abstract class MQTTPacket5 extends MQTTPacket {
     return properties;
   }
 
+  public void setProperties(MessageProperties properties) {
+    this.properties = properties;
+  }
+
   public long loadProperties(Packet packet) throws MalformedException, EndOfBufferException {
     properties = new MessageProperties();
     return loadProperties(packet, properties);
   }
 
-  public long loadProperties(Packet packet, MessageProperties props)
-      throws MalformedException, EndOfBufferException {
+  public long loadProperties(Packet packet, MessageProperties props) throws MalformedException, EndOfBufferException {
 
     int start = packet.position();
     long values = MQTTPacket.readVariableInt(packet);
@@ -80,23 +101,6 @@ public abstract class MQTTPacket5 extends MQTTPacket {
     return (long) packet.position() - start;
   }
 
-  public static void packProperties(Packet packet, MessageProperties props, long len) {
-    writeVariableInt(packet, len);
-    if (len != 0) {
-      for (MessageProperty property : props.values()) {
-        packet.put((byte) property.getId());
-        property.pack(packet);
-      }
-    }
-  }
-  public static int propertiesSize(MessageProperties props) {
-    int size = 0;
-    for (MessageProperty property : props.values()) {
-      size += 1 + property.getSize(); // +1 for the byte identifier
-    }
-    return size;
-  }
-
   public void packProperties(Packet packet, long len) {
     packProperties(packet, properties, len);
   }
@@ -120,9 +124,5 @@ public abstract class MQTTPacket5 extends MQTTPacket {
   @Override
   public String toString() {
     return properties.toString();
-  }
-
-  public void setProperties(MessageProperties properties) {
-    this.properties = properties;
   }
 }

@@ -68,8 +68,7 @@ public class ConnAck extends MQTTPacket {
   }
 
   public String toString() {
-    StringBuilder sb =
-        new StringBuilder("MQTT ConAck [ is present:" + isPresent + " Response Code:");
+    StringBuilder sb = new StringBuilder("MQTT ConAck [ is present:" + isPresent + " Response Code:");
     switch (response) {
       case SUCCESS:
         sb.append("Success");

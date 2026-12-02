@@ -47,7 +47,8 @@ public class PubRecListener extends PacketListener {
         ((MQTTProtocol) protocol).sendPubRelAfterBrokerAck(pubRec.getPacketIdentifier());
         return null;
       }
-      if (!accepted && mapping.getSubscription() != null) mapping.getSubscription().ackReceived(mapping.getMessageId());
+      if (!accepted && mapping.getSubscription() != null)
+        mapping.getSubscription().ackReceived(mapping.getMessageId());
       return new PubRel(mapping.getPacketIdentifier());
     }
     throw new MalformedException("No known packet identifier found :" + pubRec.getPacketIdentifier());

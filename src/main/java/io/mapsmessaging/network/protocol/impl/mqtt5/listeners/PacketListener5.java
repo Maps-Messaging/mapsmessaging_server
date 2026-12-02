@@ -31,7 +31,5 @@ public abstract class PacketListener5 {
 
   protected Logger logger = LoggerFactory.getLogger("MQTT_Packet_Listener");
 
-  public abstract MQTTPacket5 handlePacket(
-      MQTTPacket5 mqttPacket, Session session, EndPoint endPoint, Protocol protocol)
-      throws MalformedException;
+  public abstract MQTTPacket5 handlePacket(MQTTPacket5 mqttPacket, Session session, EndPoint endPoint, Protocol protocol) throws MalformedException;
 }

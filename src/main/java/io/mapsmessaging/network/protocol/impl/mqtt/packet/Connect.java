@@ -42,13 +42,8 @@ public class Connect extends MQTTPacket {
   private static final byte[] MQTT311 = "MQTT".getBytes();
   private static final byte[] MQTT31 = "MQIsdp".getBytes();
 
-  private byte protocolLevel;
-  private boolean supportedProtocolLevel;
-
-  public boolean hasSupportedProtocolLevel() {
-    return supportedProtocolLevel;
-  }
-
+  private final byte protocolLevel;
+  private final boolean supportedProtocolLevel;
   //
   // Will fields
   //
@@ -62,7 +57,6 @@ public class Connect extends MQTTPacket {
   private String willTopic;
   @Setter
   private byte[] willMsg;
-
   //
   // Username / Password fields
   //
@@ -70,7 +64,6 @@ public class Connect extends MQTTPacket {
   private boolean usernameFlag;
   private String username;
   private char[] password;
-
   //
   // Session fields
   //
@@ -80,14 +73,12 @@ public class Connect extends MQTTPacket {
   private int keepAlive;
   @Setter
   private String sessionId;
-
   public Connect() {
     super(CONNECT);
     protocolLevel = 4;
     supportedProtocolLevel = true;
     keepAlive = 60_000;
   }
-
 
   public Connect(byte fixedHeader, long remainingLen, Packet packet) throws MalformedException, EndOfBufferException {
     super(CONNECT);
@@ -138,8 +129,7 @@ public class Connect extends MQTTPacket {
     // BYTE 8
     byte connectFlag = packet.get();
     if ((connectFlag & 0x1) != 0) {
-      throw new MalformedException(
-          "The Server MUST validate that the reserved flag in the CONNECT Control Packet is set to zero and disconnect the Client if it is not zero [MQTT-3.1.2-3]");
+      throw new MalformedException("The Server MUST validate that the reserved flag in the CONNECT Control Packet is set to zero and disconnect the Client if it is not zero [MQTT-3.1.2-3]");
     }
 
     cleanSession = (connectFlag & 0x2) != 0; // Bit 1
@@ -205,6 +195,10 @@ public class Connect extends MQTTPacket {
     }
   }
 
+  public boolean hasSupportedProtocolLevel() {
+    return supportedProtocolLevel;
+  }
+
   public void setUsername(String username) {
     this.username = username;
     usernameFlag = (username != null);
@@ -222,15 +216,7 @@ public class Connect extends MQTTPacket {
     sb.append(" KeepAlive:").append(keepAlive);
     sb.append(" WillFlag:").append(willFlag);
     if (willFlag) {
-      sb.append("< QoS")
-          .append(willQOS)
-          .append(" Topic")
-          .append(willTopic)
-          .append(" Length:")
-          .append(willMsg.length)
-          .append(" Retain:")
-          .append(willRetain)
-          .append(">");
+      sb.append("< QoS").append(willQOS).append(" Topic").append(willTopic).append(" Length:").append(willMsg.length).append(" Retain:").append(willRetain).append(">");
     }
     sb.append("Username Flag:").append(usernameFlag);
     if (usernameFlag) {

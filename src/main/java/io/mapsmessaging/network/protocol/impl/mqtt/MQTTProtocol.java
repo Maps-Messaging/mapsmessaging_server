@@ -72,27 +72,19 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
   private final InboundPublishFlow inboundPublishes;
   @Getter
   private final PacketIdManager packetIdManager;
-  private record PubRelGate(io.mapsmessaging.storage.delivery.PacketIdDelivery delivery,
-                            java.util.concurrent.CompletableFuture<Void> future, java.util.concurrent.atomic.AtomicBoolean ready) {}
   private final java.util.Map<Integer, PubRelGate> pubRelAcknowledgements = new java.util.concurrent.ConcurrentHashMap<>();
   private final long maxBufferSize;
-
   @Getter
   private final MqttConfigDTO mqttConfig;
-
+  @Getter
+  private final RemoteSubscriptionTracker remoteSubscriptionTracker;
   private volatile boolean closed;
   @Getter
   private Session session;
-
-  @Getter
-  private final RemoteSubscriptionTracker remoteSubscriptionTracker;
-
   @Getter
   private volatile String connectionSessionId;
-
   private ScheduledFuture<?> connectionTimeOut = null;
   private volatile boolean rejectingConnection;
-
   public MQTTProtocol(EndPoint endPoint) throws IOException {
     super(endPoint, endPoint.getConfig().getProtocolConfig("mqtt"));
     logger = LoggerFactory.getLogger("MQTT 3.1.1 Protocol on " + endPoint.getName());
@@ -101,12 +93,11 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
     ThreadContext.put("version", getVersion());
     logger.log(ServerLogMessages.MQTT_START);
     mqttConfig = (MqttConfigDTO) protocolConfig;
-    maxBufferSize =  mqttConfig.getMaximumBufferSize();
+    maxBufferSize = mqttConfig.getMaximumBufferSize();
     keepAlive = mqttConfig.getMaxServerKeepAlive() * 1000L;
     keepAliveManager = new MqttKeepAliveManager();
     createSelectorTask(false);
-    inboundPublishes = new InboundPublishFlow(endPoint::executeOnSelector, () -> selectorTask.suspendReads(),
-        beforeReplay -> selectorTask.resumeReadsOnSelector(beforeReplay), this::failInboundPublish);
+    inboundPublishes = new InboundPublishFlow(endPoint::executeOnSelector, () -> selectorTask.suspendReads(), beforeReplay -> selectorTask.resumeReadsOnSelector(beforeReplay), this::failInboundPublish);
     packetListenerFactory = new PacketListenerFactory();
     packetFactory = new PacketFactory(this);
     closed = false;
@@ -131,10 +122,10 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
     pubRelAcknowledgements.clear();
     remoteSubscriptionTracker.close();
     packetIdManager.close();
-    if(selectorTask.isOpen()){
+    if (selectorTask.isOpen()) {
       selectorTask.close();
     }
-    if(session != null && !session.isClosed()){
+    if (session != null && !session.isClosed()) {
       SessionManager.getInstance().close(session, false);
     }
     super.close();
@@ -142,14 +133,14 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
 
   @Override
   public Subject getSubject() {
-    if(session != null) {
+    if (session != null) {
       return session.getSecurityContext().getSubject();
     }
     return new Subject();
   }
 
   @Override
-  public void connect(@NonNull @NotNull String sessionId, String username, String password ) throws IOException {
+  public void connect(@NonNull @NotNull String sessionId, String username, String password) throws IOException {
     connect(sessionId, username, password, null);
   }
 
@@ -168,7 +159,7 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
     if (password != null) {
       connect.setPassword(password.trim().toCharArray());
     }
-    if(willMsg != null) {
+    if (willMsg != null) {
       connect.setWillMsg(willMsg.getPayload());
       connect.setWillRetain(willMsg.isRetain());
       connect.setWillQOS(willMsg.getQos());
@@ -181,7 +172,6 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
     completedConnection();
   }
 
-
   @Override
   public void setConnected(boolean connected) {
     super.setConnected(connected);
@@ -191,11 +181,9 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
     }
   }
 
-
-
   @Override
   public void subscribeRemote(@NonNull @NotNull String resource, @NonNull @NotNull String mappedResource, @NonNull @NotNull QualityOfService qos, @Nullable ParserExecutor parser, @Nullable InterServerTransformation transformer, StatisticsConfigDTO statistics, Map<String, Object> linkProperties) throws IOException {
-    super.subscribeRemote(resource,mappedResource, qos, parser, transformer,statistics, linkProperties);
+    super.subscribeRemote(resource, mappedResource, qos, parser, transformer, statistics, linkProperties);
     Subscribe subscribe = new Subscribe();
     subscribe.setMessageId(remoteSubscriptionTracker.register(List.of(resource)));
     subscribe.getSubscriptionList().add(new SubscriptionInfo(resource, qos));
@@ -203,22 +191,21 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
   }
 
   @Override
-  public void unsubscribeRemote(@NonNull @NotNull String resource){
+  public void unsubscribeRemote(@NonNull @NotNull String resource) {
     Unsubscribe unsubscribe = new Unsubscribe(List.of(resource));
     unsubscribe.setMessageId(packetIdManager.nextControlPacketIdentifier());
     writeFrame(unsubscribe);
   }
 
   @Override
-  public void subscribeLocal(@NonNull @NotNull String resource, @NonNull @NotNull String mappedResource, @NonNull @NotNull QualityOfService qos, @Nullable String selector, @Nullable InterServerTransformation transformer, @Nullable NamespaceFilters namespaceFilters, StatisticsConfigDTO statistics, Map<String, Object> linkProperties)
-      throws IOException {
+  public void subscribeLocal(@NonNull @NotNull String resource, @NonNull @NotNull String mappedResource, @NonNull @NotNull QualityOfService qos, @Nullable String selector, @Nullable InterServerTransformation transformer, @Nullable NamespaceFilters namespaceFilters, StatisticsConfigDTO statistics, Map<String, Object> linkProperties) throws IOException {
     super.subscribeLocal(resource, mappedResource, qos, selector, transformer, namespaceFilters, statistics, linkProperties);
     SubscriptionContextBuilder builder = createSubscriptionContextBuilder(resource, selector, qos, 1024);
     session.addSubscription(builder.build());
   }
 
   @Override
-  public void unsubscribeLocal(@NonNull @NotNull String resource){
+  public void unsubscribeLocal(@NonNull @NotNull String resource) {
     session.removeSubscription(resource);
   }
 
@@ -226,7 +213,6 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
   public String getVersion() {
     return "3.1.1";
   }
-
 
   @Override
   public String getSessionId() {
@@ -238,12 +224,17 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
 
   @Override
   public void setSession(Session session) {
-    if (this.session != session) pubRelAcknowledgements.clear();
+    if (this.session != session)
+      pubRelAcknowledgements.clear();
     this.session = session;
     try {
       packetIdManager.bindStore(session.getOrCreatePacketIdStore(65535));
     } catch (IOException | java.io.UncheckedIOException error) {
-      try { endPoint.close(); } catch (IOException closeError) { error.addSuppressed(closeError); }
+      try {
+        endPoint.close();
+      } catch (IOException closeError) {
+        error.addSuppressed(closeError);
+      }
       if (error instanceof java.io.UncheckedIOException unchecked) {
         throw unchecked;
       }
@@ -285,7 +276,9 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
     }
   }
 
-  /** Called after CONNACK and before waking engine deliveries already accepted at PUBREC. */
+  /**
+   * Called after CONNACK and before waking engine deliveries already accepted at PUBREC.
+   */
   public boolean isDeliverySessionActive(Session candidate) {
     return !closed && session == candidate && candidate != null && !candidate.isClosed();
   }
@@ -299,7 +292,9 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
     pubRelAcknowledgements.remove(packetId);
   }
 
-  /** PUBREL is safe only once its exact broker interest has been durably acknowledged. */
+  /**
+   * PUBREL is safe only once its exact broker interest has been durably acknowledged.
+   */
   public java.util.concurrent.CompletableFuture<Void> sendPubRelAfterBrokerAck(int packetId) {
     Session activeSession = session;
     if (!isDeliverySessionActive(activeSession)) {
@@ -310,15 +305,17 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
       return java.util.concurrent.CompletableFuture.completedFuture(null);
     }
     PubRelGate gate;
-    for (;;) {
+    for (; ; ) {
       PubRelGate existing = pubRelAcknowledgements.get(packetId);
       if (existing != null && existing.delivery().equals(delivery)) {
-        if (existing.ready().get() && isDeliverySessionActive(activeSession)) writeFrame(new io.mapsmessaging.network.protocol.impl.mqtt.packet.PubRel(packetId));
+        if (existing.ready().get() && isDeliverySessionActive(activeSession))
+          writeFrame(new io.mapsmessaging.network.protocol.impl.mqtt.packet.PubRel(packetId));
         return existing.future();
       }
       gate = new PubRelGate(delivery, new java.util.concurrent.CompletableFuture<>(), new java.util.concurrent.atomic.AtomicBoolean());
       if (existing == null) {
-        if (pubRelAcknowledgements.putIfAbsent(packetId, gate) == null) break;
+        if (pubRelAcknowledgements.putIfAbsent(packetId, gate) == null)
+          break;
       } else if (pubRelAcknowledgements.replace(packetId, existing, gate)) {
         existing.future().complete(null);
         break;
@@ -333,7 +330,8 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
             ownedGate.future().complete(null);
             return;
           }
-          if (error == null && !isDeliverySessionActive(activeSession)) error = new IOException("Delivery session is closed");
+          if (error == null && !isDeliverySessionActive(activeSession))
+            error = new IOException("Delivery session is closed");
           if (error == null) {
             ownedGate.ready().set(true);
             writeFrame(new io.mapsmessaging.network.protocol.impl.mqtt.packet.PubRel(packetId));
@@ -346,13 +344,21 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
         ownedGate.ready().set(false);
         ownedGate.future().completeExceptionally(error);
         if (!closed && session == activeSession) {
-          try { endPoint.close(); } catch (IOException closeError) { error.addSuppressed(closeError); }
+          try {
+            endPoint.close();
+          } catch (IOException closeError) {
+            error.addSuppressed(closeError);
+          }
         }
       });
     } catch (RuntimeException error) {
       ownedGate.future().completeExceptionally(error);
       if (!closed && session == activeSession) {
-        try { endPoint.close(); } catch (IOException closeError) { error.addSuppressed(closeError); }
+        try {
+          endPoint.close();
+        } catch (IOException closeError) {
+          error.addSuppressed(closeError);
+        }
       }
     }
     return ownedGate.future();
@@ -364,7 +370,8 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
       return java.util.concurrent.CompletableFuture.failedFuture(new IOException("Delivery session is closed"));
     }
     java.util.List<java.util.concurrent.CompletableFuture<Void>> recovered = new java.util.ArrayList<>();
-    for (int packetId : packetIdManager.getAwaitingPubCompPacketIds()) recovered.add(sendPubRelAfterBrokerAck(packetId));
+    for (int packetId : packetIdManager.getAwaitingPubCompPacketIds())
+      recovered.add(sendPubRelAfterBrokerAck(packetId));
     return java.util.concurrent.CompletableFuture.allOf(recovered.toArray(java.util.concurrent.CompletableFuture[]::new));
   }
 
@@ -435,15 +442,11 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
       ThreadContext.put("endpoint", endPoint.getName());
       ThreadContext.put("version", getVersion());
       long now = System.currentTimeMillis();
-      MqttKeepAliveManager.Action action = endPoint.isClient()
-          ? keepAliveManager.checkClient(now, endPoint.getLastWrite(), keepAlive)
-          : isReadPaused() ? MqttKeepAliveManager.Action.NONE
-              : keepAliveManager.checkServer(now, Math.max(endPoint.getLastRead(), inboundPublishes.getLastResumeTime()), keepAlive);
+      MqttKeepAliveManager.Action action = endPoint.isClient() ? keepAliveManager.checkClient(now, endPoint.getLastWrite(), keepAlive) : isReadPaused() ? MqttKeepAliveManager.Action.NONE : keepAliveManager.checkServer(now, Math.max(endPoint.getLastRead(), inboundPublishes.getLastResumeTime()), keepAlive);
       if (action == MqttKeepAliveManager.Action.SEND_PING) {
         logger.log(ServerLogMessages.MQTT_KEEPALIVE_TIMOUT, keepAlive);
         writeFrame(new PingReq());
-      } else if (action == MqttKeepAliveManager.Action.DISCONNECT && !isReadPaused()
-          && (inboundPublishes.getLastResumeTime() == 0L || now - inboundPublishes.getLastResumeTime() >= keepAlive)) {
+      } else if (action == MqttKeepAliveManager.Action.DISCONNECT && !isReadPaused() && (inboundPublishes.getLastResumeTime() == 0L || now - inboundPublishes.getLastResumeTime() >= keepAlive)) {
         logger.log(ServerLogMessages.MQTT_DISCONNECT_TIMEOUT);
         closeAfterKeepAliveTimeout(activeSession);
       }
@@ -496,7 +499,11 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
     try {
       sendDelivery(messageEvent);
     } catch (java.io.UncheckedIOException error) {
-      try { endPoint.close(); } catch (IOException closeError) { error.addSuppressed(closeError); }
+      try {
+        endPoint.close();
+      } catch (IOException closeError) {
+        error.addSuppressed(closeError);
+      }
     }
   }
 
@@ -513,10 +520,11 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
     }
     QualityOfService qos = QualityOfService.getInstance(Math.min(subInfo.getQualityOfService().getLevel(), msg.getQualityOfService().getLevel()));
     Integer existingId = packetIdManager.getPacketIdentifier(messageEvent.getSubscription(), msg.getIdentifier());
-    if (existingId != null && packetIdManager.getPacketQos(existingId) > 0) qos = QualityOfService.getInstance(packetIdManager.getPacketQos(existingId));
+    if (existingId != null && packetIdManager.getPacketQos(existingId) > 0)
+      qos = QualityOfService.getInstance(packetIdManager.getPacketQos(existingId));
 
     ParsedMessage parsedMessage = parseOutboundMessage(messageEvent, subInfo);
-    if(parsedMessage == null) {
+    if (parsedMessage == null) {
       packetIdManager.discard(messageEvent.getSubscription(), msg.getIdentifier());
       packetIdManager.releaseSendSlot(messageEvent.getSubscription());
       return;
@@ -527,8 +535,7 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
       packetId = packetIdManager.nextPacketIdentifier(messageEvent.getSubscription(), msg.getIdentifier(), qos.getLevel());
     }
     String topicName = parsedMessage.getDestinationName();
-    Publish publish = new Publish(messageEvent.getSubscription().isRetainedReplay(msg.getIdentifier()), parsedMessage.getMessage().getOpaqueData(), qos, packetId, topicName,
-        qos.isSendPacketId() && packetIdManager.isExistingPacketId(packetId));
+    Publish publish = new Publish(messageEvent.getSubscription().isRetainedReplay(msg.getIdentifier()), parsedMessage.getMessage().getOpaqueData(), qos, packetId, topicName, qos.isSendPacketId() && packetIdManager.isExistingPacketId(packetId));
     publish.setCallback(messageEvent.getCompletionTask());
     writeFrame(publish);
   }
@@ -550,7 +557,7 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
   }
 
   public void writeFrame(ServerPacket frame) {
-    if(this.endPoint.isClosed()){
+    if (this.endPoint.isClosed()) {
       try {
         close();
       } catch (IOException e) {
@@ -566,7 +573,6 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
     return maxBufferSize;
   }
 
-
   @Override
   public ProtocolInformationDTO getInformation() {
     MqttProtocolInformation information = new MqttProtocolInformation();
@@ -576,5 +582,9 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
       information.setSessionInfo(currentSession.getSessionInformation());
     }
     return information;
+  }
+
+  private record PubRelGate(io.mapsmessaging.storage.delivery.PacketIdDelivery delivery,
+                            java.util.concurrent.CompletableFuture<Void> future, java.util.concurrent.atomic.AtomicBoolean ready) {
   }
 }

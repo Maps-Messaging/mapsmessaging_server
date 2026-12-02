@@ -37,8 +37,7 @@ import java.io.IOException;
 public class DisconnectListener5 extends PacketListener5 {
 
   @Override
-  public MQTTPacket5 handlePacket(
-      MQTTPacket5 mqttPacket, Session session, EndPoint endPoint, Protocol protocol) {
+  public MQTTPacket5 handlePacket(MQTTPacket5 mqttPacket, Session session, EndPoint endPoint, Protocol protocol) {
     Disconnect5 disconnect = (Disconnect5) mqttPacket;
     for (MessageProperty property : disconnect.getProperties().values()) {
       switch (property.getId()) {
@@ -47,8 +46,7 @@ public class DisconnectListener5 extends PacketListener5 {
           break;
 
         case MessagePropertyFactory.REASON_STRING:
-          logger.log(
-              ServerLogMessages.MQTT5_DISCONNECT_REASON, ((ReasonString) property).getReasonString());
+          logger.log(ServerLogMessages.MQTT5_DISCONNECT_REASON, ((ReasonString) property).getReasonString());
           break;
 
         default:

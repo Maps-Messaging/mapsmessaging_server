@@ -27,36 +27,12 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
-/** Per-connection publication credits. Submission and acknowledgement draining run on the selector. */
+/**
+ * Per-connection publication credits. Submission and acknowledgement draining run on the selector.
+ */
 public final class InboundPublishFlow {
 
   public static final int MAX_OUTSTANDING = 1000;
-
-  @FunctionalInterface
-  public interface Storage {
-    CompletableFuture<Integer> store() throws IOException;
-  }
-
-  @FunctionalInterface
-  public interface ReadSuspension {
-    void suspend() throws IOException;
-  }
-
-  @FunctionalInterface
-  public interface Acknowledgement {
-    void send(int matched, Runnable sent);
-  }
-
-  private static final class PendingAck {
-    private final Acknowledgement acknowledgement;
-    private final CompletableFuture<Integer> completion = new CompletableFuture<>();
-    private final AtomicBoolean receiveCreditReleased = new AtomicBoolean();
-
-    private PendingAck(Acknowledgement acknowledgement) {
-      this.acknowledgement = acknowledgement;
-    }
-  }
-
   private final AtomicInteger outstanding = new AtomicInteger();
   private final AtomicInteger pendingQos1 = new AtomicInteger();
   private final AtomicBoolean paused = new AtomicBoolean();
@@ -69,9 +45,7 @@ public final class InboundPublishFlow {
   private final Consumer<Runnable> resumeReads;
   private final Consumer<Throwable> failureHandler;
   private volatile long lastResumeTime;
-
-  public InboundPublishFlow(Consumer<Runnable> executeOnSelector, ReadSuspension suspendReads,
-      Consumer<Runnable> resumeReads, Consumer<Throwable> failureHandler) {
+  public InboundPublishFlow(Consumer<Runnable> executeOnSelector, ReadSuspension suspendReads, Consumer<Runnable> resumeReads, Consumer<Throwable> failureHandler) {
     this.executeOnSelector = executeOnSelector;
     this.suspendReads = suspendReads;
     this.resumeReads = resumeReads;
@@ -82,7 +56,9 @@ public final class InboundPublishFlow {
     return outstanding.get();
   }
 
-  /** QoS 1 receive slots remain occupied until the PUBACK is written, not just queued. */
+  /**
+   * QoS 1 receive slots remain occupied until the PUBACK is written, not just queued.
+   */
   public int getPendingQos1() {
     return pendingQos1.get();
   }
@@ -137,7 +113,8 @@ public final class InboundPublishFlow {
   private void complete(PendingAck pending, Integer matched, Throwable failure) {
     if (pending == null) {
       try {
-        if (failure != null) fail(failure);
+        if (failure != null)
+          fail(failure);
       } finally {
         releaseCredit();
       }
@@ -166,9 +143,11 @@ public final class InboundPublishFlow {
     try {
       while (!closed.get()) {
         PendingAck head = acknowledgements.peek();
-        if (head == null || !head.completion.isDone()) break;
+        if (head == null || !head.completion.isDone())
+          break;
         PendingAck pending = acknowledgements.poll();
-        if (pending == null) break;
+        if (pending == null)
+          break;
         try {
           if (closed.get()) {
             releaseReceiveCredit(pending);
@@ -232,12 +211,38 @@ public final class InboundPublishFlow {
   }
 
   private boolean closeFlow() {
-    if (!closed.compareAndSet(false, true)) return false;
+    if (!closed.compareAndSet(false, true))
+      return false;
     PendingAck pending;
     while ((pending = acknowledgements.poll()) != null) {
       releaseReceiveCredit(pending);
       releaseCredit();
     }
     return true;
+  }
+
+  @FunctionalInterface
+  public interface Storage {
+    CompletableFuture<Integer> store() throws IOException;
+  }
+
+  @FunctionalInterface
+  public interface ReadSuspension {
+    void suspend() throws IOException;
+  }
+
+  @FunctionalInterface
+  public interface Acknowledgement {
+    void send(int matched, Runnable sent);
+  }
+
+  private static final class PendingAck {
+    private final Acknowledgement acknowledgement;
+    private final CompletableFuture<Integer> completion = new CompletableFuture<>();
+    private final AtomicBoolean receiveCreditReleased = new AtomicBoolean();
+
+    private PendingAck(Acknowledgement acknowledgement) {
+      this.acknowledgement = acknowledgement;
+    }
   }
 }

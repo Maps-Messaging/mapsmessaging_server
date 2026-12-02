@@ -49,8 +49,7 @@ public class SubscriptionInfo {
     this(topicName, qualityOfService, RetainHandler.SEND_ALWAYS, false, false, null);
   }
 
-  public SubscriptionInfo(String topicName, QualityOfService qualityOfService, RetainHandler retainHandling, boolean noLocal, boolean retainAsPublished,
-      SubscriptionIdentifier subscriptionIdentifier) {
+  public SubscriptionInfo(String topicName, QualityOfService qualityOfService, RetainHandler retainHandling, boolean noLocal, boolean retainAsPublished, SubscriptionIdentifier subscriptionIdentifier) {
     this.qualityOfService = qualityOfService;
     this.retainHandling = retainHandling;
     this.noLocal = noLocal;
@@ -82,7 +81,6 @@ public class SubscriptionInfo {
 
   @Override
   public String toString() {
-    return "Topic:" + topicName + " QoS:" + qualityOfService + " RetainHandling:" + retainHandling + " RetainAsPublish:" + retainAsPublished + " NoLocalMessage:" + noLocal
-        + " ShareName:" + sharedSubscriptionName;
+    return "Topic:" + topicName + " QoS:" + qualityOfService + " RetainHandling:" + retainHandling + " RetainAsPublish:" + retainAsPublished + " NoLocalMessage:" + noLocal + " ShareName:" + sharedSubscriptionName;
   }
 }

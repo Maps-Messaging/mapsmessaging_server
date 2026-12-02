@@ -34,8 +34,7 @@ public class PubRel extends PublishMonitorPacket {
   public PubRel(byte fixedHeader, long remainingLen, Packet packet) throws MalformedException {
     super(PUBREL);
     if ((fixedHeader & 0xf) != 2) {
-      throw new MalformedException(
-          "PubRel: Reserved bits in command byte not set as 0,0,1,0 as per [MQTT-3.6.1-1]");
+      throw new MalformedException("PubRel: Reserved bits in command byte not set as 0,0,1,0 as per [MQTT-3.6.1-1]");
     }
     if (remainingLen != 2) {
       throw new MalformedException("PubRel: Remaining Length must be 2");
