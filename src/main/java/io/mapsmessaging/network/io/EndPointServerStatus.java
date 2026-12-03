@@ -101,13 +101,13 @@ public abstract class EndPointServerStatus {
   public void updateBytesSent(int count) {
     totalBytesSent.add(count);
     averageBytesSent.add(count);
-    SystemTotalBytesReceived.add(count);
+    SystemTotalBytesSent.add(count);
   }
 
   public void updateBytesRead(int count) {
     totalBytesRead.add(count);
     averageBytesRead.add(count);
-    SystemTotalBytesSent.add(count);
+    SystemTotalBytesReceived.add(count);
   }
 
 
@@ -141,15 +141,15 @@ public abstract class EndPointServerStatus {
   }
 
   public LinkedMovingAverageRecordDTO getAverageBytesRead() {
-    return averageBytesRead.supportMovingAverage()? ((LinkedMovingAverages)averageBytesSent).getRecord():null;
+    return averageBytesRead.supportMovingAverage()? ((LinkedMovingAverages)averageBytesRead).getRecord():null;
   }
 
   public LinkedMovingAverageRecordDTO getAveragePacketsSent() {
-    return averagePacketsSent.supportMovingAverage()? ((LinkedMovingAverages)averageBytesSent).getRecord():null;
+    return averagePacketsSent.supportMovingAverage()? ((LinkedMovingAverages)averagePacketsSent).getRecord():null;
   }
 
   public LinkedMovingAverageRecordDTO getAveragePacketsRead() {
-    return averagePacketsRead.supportMovingAverage()? ((LinkedMovingAverages)averageBytesSent).getRecord():null;
+    return averagePacketsRead.supportMovingAverage()? ((LinkedMovingAverages)averagePacketsRead).getRecord():null;
   }
 
 }
