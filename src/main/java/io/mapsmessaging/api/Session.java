@@ -284,6 +284,34 @@ public class Session {
     clientTransactions.remove(transaction.getTransactionId());
   }
 
+  public int getPendingInboundTransactions() {
+    return sessionImpl.getInboundTransactionState().size();
+  }
+
+  public boolean hasInboundTransaction(int packetId) {
+    return sessionImpl.getInboundTransactionState().contains(sessionImpl, packetId);
+  }
+
+  public boolean ownsInboundTransactions() {
+    return sessionImpl.getInboundTransactionState().isOwner(sessionImpl);
+  }
+
+  public CompletableFuture<?> getInboundPreparation(int packetId) {
+    return sessionImpl.getInboundTransactionState().get(sessionImpl, packetId);
+  }
+
+  public CompletableFuture<?> prepareInboundTransaction(int packetId, Destination destination, Message message) {
+    return sessionImpl.getInboundTransactionState().prepare(sessionImpl, packetId, destination, message);
+  }
+
+  public CompletableFuture<Void> commitInboundTransaction(int packetId) {
+    return sessionImpl.getInboundTransactionState().commit(sessionImpl, packetId);
+  }
+
+  public boolean acknowledgeInboundTransaction(int packetId, CompletableFuture<Void> completion) {
+    return sessionImpl.getInboundTransactionState().acknowledge(sessionImpl, packetId, completion);
+  }
+
   public boolean isClosed() {
     return sessionImpl.isClosed();
   }

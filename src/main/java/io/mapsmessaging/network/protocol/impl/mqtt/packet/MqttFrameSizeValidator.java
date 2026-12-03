@@ -26,8 +26,7 @@ public final class MqttFrameSizeValidator {
 
   public static void validate(long frameSize, long readBufferSize) throws MalformedException {
     if (readBufferSize > 0 && frameSize > readBufferSize) {
-      throw new MalformedException(
-          "MQTT packet size " + frameSize + " bytes exceeds configured serverReadBufferSize of " + readBufferSize + " bytes; closing connection");
+      throw new MalformedException("MQTT packet size " + frameSize + " bytes exceeds configured serverReadBufferSize of " + readBufferSize + " bytes; closing connection");
     }
   }
 }

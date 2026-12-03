@@ -49,9 +49,9 @@ public class PersistentSessionManager {
   private final Map<String, SessionDetails> persistentMap;
 
   public PersistentSessionManager(String dataPath) {
-    this.dataPath = dataPath+"sessions";
+    this.dataPath = dataPath + "sessions";
     File testFile = new File(this.dataPath);
-    if(!testFile.exists()){
+    if (!testFile.exists()) {
       try {
         Files.createDirectories(testFile.toPath());
       } catch (IOException e) {
@@ -62,23 +62,23 @@ public class PersistentSessionManager {
     loadState();
   }
 
-  public List<String> getSessionNames(){
+  public List<String> getSessionNames() {
     return new ArrayList<>(persistentMap.keySet());
   }
 
-  public SessionDetails getSessionDetails(SessionContext context){
+  public SessionDetails getSessionDetails(SessionContext context) {
     SessionDetails sessionDetails = persistentMap.computeIfAbsent(context.getId(), k -> new SessionDetails(context.getId(), context.getUniqueId(), context.getInternalSessionId(), context.getExpiry()));
-    if(context.getSecurityContext() != null){
+    if (context.getSecurityContext() != null) {
       sessionDetails.setIdentity(context.getSecurityContext().getIdentity());
     }
     return sessionDetails;
   }
 
-  public SessionDetails getSessionDetails(String id){
+  public SessionDetails getSessionDetails(String id) {
     return persistentMap.get(id);
   }
 
-  SessionDetails removeSessionDetails(String sessionId){
+  SessionDetails removeSessionDetails(String sessionId) {
     return persistentMap.remove(sessionId);
   }
 
@@ -86,19 +86,19 @@ public class PersistentSessionManager {
   public Map<String, SubscriptionContext> getSubscriptionContextMap(String sessionId, boolean isPersistent) {
     Map<String, SubscriptionContext> map = new LinkedHashMap<>();
     if (isPersistent) {
-       SessionDetails sessionDetails = persistentMap.get(sessionId);
-       if(sessionDetails != null){
-         return sessionDetails.getSubscriptionContextMap();
-       }
-     }
+      SessionDetails sessionDetails = persistentMap.get(sessionId);
+      if (sessionDetails != null) {
+        return sessionDetails.getSubscriptionContextMap();
+      }
+    }
     return map;
   }
 
 
-  private void loadState(){
+  private void loadState() {
     File file = new File(dataPath);
     File[] children = file.listFiles();
-    if(children != null) {
+    if (children != null) {
       List<File> childList = new ArrayList<>(List.of(children));
       childList = childList.stream().filter(file1 -> file1.getName().endsWith(".bin") && !file1.isDirectory()).collect(Collectors.toList());
       for (File child : childList) {
@@ -106,24 +106,19 @@ public class PersistentSessionManager {
         try (FileInputStream fileInputStream = new FileInputStream(child)) {
           SessionDetails details = new SessionDetails(fileInputStream);
           // Alias-only and delivery-only sessions must be restored and expired/cleaned normally.
-          if (!details.getSubscriptionContextList().isEmpty()
-              || (details.getUniqueId() != null && Files.isRegularFile(
-                  new File(dataPath, details.getUniqueId() + ".aliases").toPath()))
-              || (details.getUniqueId() != null && Files.isRegularFile(
-                  new File(dataPath, details.getUniqueId() + ".packet-ids").toPath()))) {
+          if (!details.getSubscriptionContextList().isEmpty() || (details.getUniqueId() != null && Files.isRegularFile(new File(dataPath, details.getUniqueId() + ".aliases").toPath())) || (details.getUniqueId() != null && Files.isRegularFile(new File(dataPath, details.getUniqueId() + ".packet-ids").toPath()))) {
             persistentMap.put(details.getSessionName(), details);
-            if(details.isNeedsUpdating()){
+            if (details.isNeedsUpdating()) {
               updateFileToNewVersion(details, child);
             }
-          }
-          else{
+          } else {
             delete = true;
           }
         } catch (IOException ex) {
           logger.log(SESSION_LOAD_STATE_ERROR, child.getAbsolutePath(), ex);
         }
-        if(delete){
-          try{
+        if (delete) {
+          try {
             Files.deleteIfExists(child.toPath());
           } catch (IOException ex) {
             logger.log(SESSION_LOAD_STATE_ERROR, child.getAbsolutePath(), ex);
@@ -133,7 +128,7 @@ public class PersistentSessionManager {
     }
   }
 
-  private void updateFileToNewVersion( SessionDetails details, File filename){
+  private void updateFileToNewVersion(SessionDetails details, File filename) {
     try (FileOutputStream fileOutputStream = new FileOutputStream(filename)) {
       details.save(fileOutputStream);
       logger.log(SESSION_SAVE_STATE, details.getSessionName(), filename);

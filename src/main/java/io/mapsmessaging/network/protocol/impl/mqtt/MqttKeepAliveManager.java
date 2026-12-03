@@ -21,18 +21,27 @@ package io.mapsmessaging.network.protocol.impl.mqtt;
 
 public class MqttKeepAliveManager {
 
-  public enum Action {
-    NONE,
-    SEND_PING,
-    DISCONNECT
-  }
-
   private static final long CLIENT_CHECK_DIVISOR = 5;
   private static final long SERVER_CHECK_DIVISOR = 5;
   private static final long PING_IDLE_NUMERATOR = 7;
   private static final long PING_IDLE_DIVISOR = 10;
-
   private long outstandingPingTime;
+
+  public static int negotiateServerKeepAlive(int requestedKeepAlive, int minimumKeepAlive, int maximumKeepAlive) {
+    if (requestedKeepAlive == 0) {
+      if (minimumKeepAlive == 0) {
+        return 0;
+      }
+      return maximumKeepAlive == 0 ? minimumKeepAlive : maximumKeepAlive;
+    }
+    if (requestedKeepAlive < minimumKeepAlive) {
+      return minimumKeepAlive;
+    }
+    if (maximumKeepAlive != 0 && requestedKeepAlive > maximumKeepAlive) {
+      return maximumKeepAlive;
+    }
+    return requestedKeepAlive;
+  }
 
   public long getCheckInterval(long keepAlive, boolean client) {
     long divisor = client ? CLIENT_CHECK_DIVISOR : SERVER_CHECK_DIVISOR;
@@ -61,19 +70,7 @@ public class MqttKeepAliveManager {
     outstandingPingTime = 0;
   }
 
-  public static int negotiateServerKeepAlive(int requestedKeepAlive, int minimumKeepAlive, int maximumKeepAlive) {
-    if (requestedKeepAlive == 0) {
-      if (minimumKeepAlive == 0) {
-        return 0;
-      }
-      return maximumKeepAlive == 0 ? minimumKeepAlive : maximumKeepAlive;
-    }
-    if (requestedKeepAlive < minimumKeepAlive) {
-      return minimumKeepAlive;
-    }
-    if (maximumKeepAlive != 0 && requestedKeepAlive > maximumKeepAlive) {
-      return maximumKeepAlive;
-    }
-    return requestedKeepAlive;
+  public enum Action {
+    NONE, SEND_PING, DISCONNECT
   }
 }

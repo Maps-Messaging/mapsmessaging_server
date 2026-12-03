@@ -41,8 +41,7 @@ public class MessageProperties {
   }
 
   public MessageProperties add(MessageProperty property) {
-    if (property.getId() != MessagePropertyFactory.USER_PROPERTY
-        && property.getId() != MessagePropertyFactory.SUBSCRIPTION_IDENTIFIER) {
+    if (property.getId() != MessagePropertyFactory.USER_PROPERTY && property.getId() != MessagePropertyFactory.SUBSCRIPTION_IDENTIFIER) {
       if (duplicateCheck.get(property.getId())) {
         duplicates.add(property);
       }
@@ -74,8 +73,8 @@ public class MessageProperties {
   }
 
   public void remove(int propertyId) {
-    for(MessageProperty property:properties){
-      if(property.getId() == propertyId){
+    for (MessageProperty property : properties) {
+      if (property.getId() == propertyId) {
         properties.remove(property);
         break;
       }

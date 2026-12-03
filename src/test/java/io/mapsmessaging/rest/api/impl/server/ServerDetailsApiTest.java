@@ -22,6 +22,7 @@ package io.mapsmessaging.rest.api.impl.server;
 import io.mapsmessaging.dto.rest.ServerInfoDTO;
 import io.mapsmessaging.dto.rest.ServerStatisticsDTO;
 import io.mapsmessaging.rest.ApiTestBase;
+import io.mapsmessaging.network.io.EndPointServerStatus;
 import io.restassured.response.Response;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
@@ -92,4 +93,28 @@ public class ServerDetailsApiTest extends ApiTestBase {
     ServerStatisticsDTO serverStatisticsDTO = response.as(ServerStatisticsDTO.class);
     Assertions.assertNotNull(serverStatisticsDTO);
   }
+
+  @Test
+  void getStats_returnsFreshCountersOnSuccessiveRequests() {
+    ServerStatisticsDTO before = givenAuthenticated()
+        .when()
+        .get(BASE_PATH + "/stats")
+        .then()
+        .statusCode(200)
+        .extract()
+        .as(ServerStatisticsDTO.class);
+
+    EndPointServerStatus.SystemTotalPacketsReceived.increment();
+
+    ServerStatisticsDTO after = givenAuthenticated()
+        .when()
+        .get(BASE_PATH + "/stats")
+        .then()
+        .statusCode(200)
+        .extract()
+        .as(ServerStatisticsDTO.class);
+
+    Assertions.assertTrue(after.getPacketsReceived() > before.getPacketsReceived());
+  }
+
 }

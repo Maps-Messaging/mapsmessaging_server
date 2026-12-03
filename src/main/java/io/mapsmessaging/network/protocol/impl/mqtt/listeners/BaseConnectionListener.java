@@ -41,16 +41,10 @@ public abstract class BaseConnectionListener extends PacketListener {
   protected CompletableFuture<Session> createSession(EndPoint endPoint, Protocol protocol, SessionContextBuilder scb, String sessionId) {
     return SessionManager.getInstance().createAsync(scb.build(), protocol).thenApply(session -> {
       try {
-        ((MQTTProtocol) protocol).setSession(session);
+        protocol.setSession(session);
         session.login();
         if (protocol.getProtocolMessageTransformation() == null) {
-          ProtocolMessageTransformation transformation =
-              TransformationManager.getInstance()
-                  .getTransformation(
-                      endPoint.getProtocol(),
-                      endPoint.getName(),
-                      "mqtt",
-                      session.getSecurityContext().getUsername());
+          ProtocolMessageTransformation transformation = TransformationManager.getInstance().getTransformation(endPoint.getProtocol(), endPoint.getName(), "mqtt", session.getSecurityContext().getUsername());
 
           protocol.setProtocolMessageTransformation(transformation);
         }
@@ -69,9 +63,7 @@ public abstract class BaseConnectionListener extends PacketListener {
 
   protected SessionContextBuilder getBuilder(Protocol protocol, String sessionId, boolean isClean, int keepAlive, String username, char[] pass) {
     SessionContextBuilder scb = new SessionContextBuilder(sessionId, new ProtocolClientConnection(protocol));
-    scb.setPersistentSession(!isClean)
-        .setResetState(isClean)
-        .setSessionExpiry( ((MQTTProtocol)protocol).getMqttConfig().getMaximumSessionExpiry());
+    scb.setPersistentSession(!isClean).setResetState(isClean).setSessionExpiry(((MQTTProtocol) protocol).getMqttConfig().getMaximumSessionExpiry());
 
     if (pass != null && pass.length > 0) {
       scb.setPassword(pass);

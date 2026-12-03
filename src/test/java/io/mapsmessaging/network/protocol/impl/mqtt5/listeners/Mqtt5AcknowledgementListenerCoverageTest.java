@@ -9,7 +9,6 @@ package io.mapsmessaging.network.protocol.impl.mqtt5.listeners;
 
 import io.mapsmessaging.api.Session;
 import io.mapsmessaging.api.SubscribedEventManager;
-import io.mapsmessaging.api.Transaction;
 import io.mapsmessaging.network.io.EndPoint;
 import io.mapsmessaging.network.protocol.impl.mqtt.PacketIdManager;
 import io.mapsmessaging.network.protocol.impl.mqtt.PacketIdentifierMap;
@@ -254,11 +253,8 @@ class Mqtt5AcknowledgementListenerCoverageTest {
 
   @ParameterizedTest
   @MethodSource("packetIdentifiers")
-  void pubCompCompletesPacketAndRemovesClientOutstandingId(int packetId) {
+  void pubCompCompletesOutboundPacketWithoutChangingInboundState(int packetId) {
     ListenerFixture fixture = fixture();
-    io.mapsmessaging.utilities.collections.NaturalOrderedLongList outstanding =
-        mock(io.mapsmessaging.utilities.collections.NaturalOrderedLongList.class);
-    when(fixture.protocol.getClientOutstanding()).thenReturn(outstanding);
 
     MQTTPacket5 response = new PubCompListener5().handlePacket(
         new PubComp5(packetId),
@@ -268,120 +264,94 @@ class Mqtt5AcknowledgementListenerCoverageTest {
 
     assertNull(response);
     verify(fixture.packetIdManager).completePacketId(packetId);
-    verify(outstanding).remove((long) packetId);
+    verifyNoInteractions(fixture.session);
   }
 
   @ParameterizedTest
   @MethodSource("packetIdentifiers")
-  void pubRelWithoutTransactionReturnsPubCompAndCallbackIsHarmless(int packetId) throws Exception {
+  void pubRelWithoutTransactionReturnsPubCompAndCallbackIsHarmless(int packetId) {
     ListenerFixture fixture = fixture();
-    when(fixture.session.getName()).thenReturn("mqtt5-session");
-    when(fixture.session.getTransaction("mqtt5-session_" + packetId)).thenReturn(null);
+    when(fixture.session.commitInboundTransaction(packetId)).thenReturn(null);
 
-    PubComp5 response = assertInstanceOf(
-        PubComp5.class,
-        new PubRelListener5().handlePacket(
-            new PubRel5(packetId),
-            fixture.session,
-            fixture.endPoint,
-            fixture.protocol));
+    PubComp5 response = assertInstanceOf(PubComp5.class,
+        new PubRelListener5().handlePacket(new PubRel5(packetId),
+            fixture.session, fixture.endPoint, fixture.protocol));
 
     assertEquals(packetId, response.getPacketIdentifier());
     assertDoesNotThrow(response::complete);
-    verify(fixture.session, never()).closeTransaction(org.mockito.ArgumentMatchers.any());
+    verify(fixture.session, never()).acknowledgeInboundTransaction(
+        org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.any());
   }
 
   @ParameterizedTest
   @MethodSource("packetIdentifiers")
-  void pubRelCommitsTransactionAndClosesItAfterPubCompWrite(int packetId) throws Exception {
+  void pubRelWaitsForCommitAndReleasesIdentifierAfterPubCompWrite(int packetId) {
     ListenerFixture fixture = fixture();
-    Transaction transaction = mock(Transaction.class);
-    when(fixture.session.getName()).thenReturn("mqtt5-session");
-    when(fixture.session.getTransaction("mqtt5-session_" + packetId)).thenReturn(transaction);
+    java.util.concurrent.CompletableFuture<Void> completion = new java.util.concurrent.CompletableFuture<>();
+    when(fixture.session.commitInboundTransaction(packetId)).thenReturn(completion);
+    when(fixture.protocol.isDeliverySessionActive(fixture.session)).thenReturn(true);
+    when(fixture.session.ownsInboundTransactions()).thenReturn(true);
 
-    PubComp5 response = assertInstanceOf(
-        PubComp5.class,
-        new PubRelListener5().handlePacket(
-            new PubRel5(packetId),
-            fixture.session,
-            fixture.endPoint,
-            fixture.protocol));
+    assertNull(new PubRelListener5().handlePacket(new PubRel5(packetId),
+        fixture.session, fixture.endPoint, fixture.protocol));
+    verify(fixture.protocol, never()).writeFrame(org.mockito.ArgumentMatchers.any());
 
-    assertEquals(packetId, response.getPacketIdentifier());
-    verify(transaction).commit();
-    verify(fixture.session, never()).closeTransaction(transaction);
+    completion.complete(null);
+    org.mockito.ArgumentCaptor<PubComp5> response = org.mockito.ArgumentCaptor.forClass(PubComp5.class);
+    verify(fixture.protocol).writeFrame(response.capture());
+    assertEquals(packetId, response.getValue().getPacketIdentifier());
+    verify(fixture.session, never()).acknowledgeInboundTransaction(packetId, completion);
 
-    response.complete();
-
-    verify(fixture.session).closeTransaction(transaction);
-
-    response.complete();
-    verify(fixture.session).closeTransaction(transaction);
+    response.getValue().complete();
+    response.getValue().complete();
+    verify(fixture.session).acknowledgeInboundTransaction(packetId, completion);
   }
 
   @Test
-  void pubRelCommitFailureClosesProtocolAndStillReturnsPubComp() throws Exception {
+  void pubRelCommitFailureClosesProtocolWithoutPubComp() throws Exception {
     ListenerFixture fixture = fixture();
-    int packetId = 77;
-    Transaction transaction = mock(Transaction.class);
-    when(fixture.session.getName()).thenReturn("mqtt5-session");
-    when(fixture.session.getTransaction("mqtt5-session_" + packetId)).thenReturn(transaction);
-    doThrow(new IOException("commit failed")).when(transaction).commit();
+    java.util.concurrent.CompletableFuture<Void> completion = new java.util.concurrent.CompletableFuture<>();
+    when(fixture.session.commitInboundTransaction(77)).thenReturn(completion);
+    when(fixture.protocol.isDeliverySessionActive(fixture.session)).thenReturn(true);
+    when(fixture.session.ownsInboundTransactions()).thenReturn(true);
 
-    PubComp5 response = assertInstanceOf(
-        PubComp5.class,
-        new PubRelListener5().handlePacket(
-            new PubRel5(packetId),
-            fixture.session,
-            fixture.endPoint,
-            fixture.protocol));
-
-    assertEquals(packetId, response.getPacketIdentifier());
+    assertNull(new PubRelListener5().handlePacket(new PubRel5(77),
+        fixture.session, fixture.endPoint, fixture.protocol));
+    completion.completeExceptionally(new IOException("commit failed"));
     verify(fixture.protocol).close();
+    verify(fixture.protocol, never()).writeFrame(org.mockito.ArgumentMatchers.any());
+    verify(fixture.session, never()).acknowledgeInboundTransaction(77, completion);
   }
 
   @Test
   void pubRelCommitAndProtocolCloseFailuresAreContained() throws Exception {
     ListenerFixture fixture = fixture();
-    int packetId = 78;
-    Transaction transaction = mock(Transaction.class);
-    when(fixture.session.getName()).thenReturn("mqtt5-session");
-    when(fixture.session.getTransaction("mqtt5-session_" + packetId)).thenReturn(transaction);
-    doThrow(new IOException("commit failed")).when(transaction).commit();
+    java.util.concurrent.CompletableFuture<Void> completion = new java.util.concurrent.CompletableFuture<>();
+    when(fixture.session.commitInboundTransaction(78)).thenReturn(completion);
+    when(fixture.protocol.isDeliverySessionActive(fixture.session)).thenReturn(true);
+    when(fixture.session.ownsInboundTransactions()).thenReturn(true);
     doThrow(new IOException("close failed")).when(fixture.protocol).close();
 
-    PubComp5 response = assertDoesNotThrow(() -> assertInstanceOf(
-        PubComp5.class,
-        new PubRelListener5().handlePacket(
-            new PubRel5(packetId),
-            fixture.session,
-            fixture.endPoint,
-            fixture.protocol)));
-
-    assertEquals(packetId, response.getPacketIdentifier());
+    assertNull(new PubRelListener5().handlePacket(new PubRel5(78),
+        fixture.session, fixture.endPoint, fixture.protocol));
+    assertDoesNotThrow(() -> completion.completeExceptionally(new IOException("commit failed")));
     verify(fixture.protocol).close();
+    verify(fixture.protocol, never()).writeFrame(org.mockito.ArgumentMatchers.any());
   }
 
   @Test
-  void pubCompCompletionContainsTransactionCloseFailure() throws Exception {
+  void staleConnectionCannotAcknowledgeCompletedCommit() {
     ListenerFixture fixture = fixture();
-    int packetId = 79;
-    Transaction transaction = mock(Transaction.class);
-    when(fixture.session.getName()).thenReturn("mqtt5-session");
-    when(fixture.session.getTransaction("mqtt5-session_" + packetId)).thenReturn(transaction);
-    doThrow(new IOException("close transaction failed"))
-        .when(fixture.session).closeTransaction(transaction);
+    java.util.concurrent.CompletableFuture<Void> completion = new java.util.concurrent.CompletableFuture<>();
+    when(fixture.session.commitInboundTransaction(79)).thenReturn(completion);
+    when(fixture.protocol.isDeliverySessionActive(fixture.session)).thenReturn(true);
+    when(fixture.session.ownsInboundTransactions()).thenReturn(false);
 
-    PubComp5 response = assertInstanceOf(
-        PubComp5.class,
-        new PubRelListener5().handlePacket(
-            new PubRel5(packetId),
-            fixture.session,
-            fixture.endPoint,
-            fixture.protocol));
-
-    assertDoesNotThrow(response::complete);
-    verify(fixture.session).closeTransaction(transaction);
+    assertNull(new PubRelListener5().handlePacket(new PubRel5(79),
+        fixture.session, fixture.endPoint, fixture.protocol));
+    completion.complete(null);
+    verify(fixture.protocol, never()).writeFrame(org.mockito.ArgumentMatchers.any());
+    verify(fixture.session, never()).acknowledgeInboundTransaction(79, completion);
   }
 
   private static SubAckFixture subAckFixture(int nextPacketId) {

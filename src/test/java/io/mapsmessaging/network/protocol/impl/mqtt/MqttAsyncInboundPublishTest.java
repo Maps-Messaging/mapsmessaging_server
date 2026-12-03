@@ -7,7 +7,6 @@ package io.mapsmessaging.network.protocol.impl.mqtt;
 
 import io.mapsmessaging.api.Destination;
 import io.mapsmessaging.api.Session;
-import io.mapsmessaging.api.Transaction;
 import io.mapsmessaging.api.features.DestinationType;
 import io.mapsmessaging.api.features.QualityOfService;
 import io.mapsmessaging.config.protocol.impl.MqttConfig;
@@ -107,23 +106,42 @@ class MqttAsyncInboundPublishTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
-  void qos2StillUsesTransactionAndPubRec(boolean mqtt5) throws Exception {
+  void qos2AcknowledgesOnlyAfterPreparation(boolean mqtt5) throws Exception {
     Fixture fixture = new Fixture(mqtt5);
-    Transaction transaction = mock(Transaction.class);
-    when(fixture.session.startTransaction("client_9")).thenReturn(transaction);
+    CompletableFuture<io.mapsmessaging.engine.session.PreparedMessageHandle> prepared = new CompletableFuture<>();
+    when(fixture.session.ownsInboundTransactions()).thenReturn(true);
+    doReturn(prepared).when(fixture.session).prepareInboundTransaction(eq(9), eq(fixture.destination), any());
 
-    ServerPacket returned = fixture.publish(QualityOfService.EXACTLY_ONCE, 9);
-
-    verify(transaction).add(eq(fixture.destination), any());
-    verify(transaction, never()).commit();
+    assertNull(fixture.publish(QualityOfService.EXACTLY_ONCE, 9));
+    verify(fixture.session).prepareInboundTransaction(eq(9), eq(fixture.destination), any());
+    verify(fixture.session, never()).startTransaction(anyString());
     verify(fixture.destination, never()).storeMessageAsync(any());
-    assertEquals(0, fixture.outstanding());
+    assertTrue(fixture.frames.isEmpty());
+
+    prepared.complete(new io.mapsmessaging.engine.session.PreparedMessageHandle(fixture.destination, 1L << 40));
+    fixture.drain();
+    assertEquals(1, fixture.frames.size());
     if (mqtt5) {
-      assertInstanceOf(PubRec5.class, returned);
+      assertInstanceOf(PubRec5.class, fixture.frames.getFirst());
     } else {
-      assertNull(returned);
       assertInstanceOf(PubRec.class, fixture.frames.getFirst());
     }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void qos2PreparationFailureDoesNotAcknowledge(boolean mqtt5) throws Exception {
+    Fixture fixture = new Fixture(mqtt5);
+    CompletableFuture<io.mapsmessaging.engine.session.PreparedMessageHandle> prepared = new CompletableFuture<>();
+    when(fixture.session.ownsInboundTransactions()).thenReturn(true);
+    doReturn(prepared).when(fixture.session).prepareInboundTransaction(eq(9), eq(fixture.destination), any());
+
+    assertNull(fixture.publish(QualityOfService.EXACTLY_ONCE, 9));
+    prepared.completeExceptionally(new IOException("prepare failed"));
+    fixture.drain();
+
+    assertTrue(fixture.frames.isEmpty());
+    verify(fixture.endpoint).close();
   }
 
   @Test
@@ -137,6 +155,35 @@ class MqttAsyncInboundPublishTest {
     assertEquals(10, ((MQTT5Protocol) fixture.protocol).getPendingInboundQos1());
     Disconnect5 disconnect = assertInstanceOf(Disconnect5.class, fixture.publish(QualityOfService.AT_LEAST_ONCE, 11));
     assertEquals(StatusCode.RECEIVE_MAXIMUM_EXCEEDED, disconnect.getDisconnectReason());
+  }
+
+  @Test
+  void mqtt5ReceiveMaximumIncludesSessionOwnedQos2Transactions() throws Exception {
+    Fixture fixture = new Fixture(true);
+    when(fixture.session.getPendingInboundTransactions()).thenReturn(10);
+
+    Disconnect5 disconnect = assertInstanceOf(Disconnect5.class,
+        fixture.publish(QualityOfService.EXACTLY_ONCE, 11));
+    assertEquals(StatusCode.RECEIVE_MAXIMUM_EXCEEDED, disconnect.getDisconnectReason());
+    verify(fixture.session, never()).prepareInboundTransaction(anyInt(), any(), any());
+  }
+
+  @Test
+  void mqtt5DuplicateQos2AtReceiveMaximumDoesNotReserveAnotherSlot() throws Exception {
+    Fixture fixture = new Fixture(true);
+    CompletableFuture<io.mapsmessaging.engine.session.PreparedMessageHandle> prepared =
+        new CompletableFuture<>();
+    when(fixture.session.getPendingInboundTransactions()).thenReturn(10);
+    when(fixture.session.hasInboundTransaction(9)).thenReturn(true);
+    when(fixture.session.ownsInboundTransactions()).thenReturn(true);
+    doReturn(prepared).when(fixture.session).getInboundPreparation(9);
+
+    assertNull(fixture.publish(QualityOfService.EXACTLY_ONCE, 9));
+    assertTrue(fixture.frames.isEmpty());
+    prepared.complete(new io.mapsmessaging.engine.session.PreparedMessageHandle(fixture.destination, 1L << 40));
+    fixture.drain();
+    assertInstanceOf(PubRec5.class, fixture.frames.getFirst());
+    verify(fixture.session, never()).prepareInboundTransaction(anyInt(), any(), any());
   }
 
   private static final class Fixture {
@@ -168,6 +215,7 @@ class MqttAsyncInboundPublishTest {
         return null;
       }).when(endpoint).executeOnSelector(any(Runnable.class));
       when(session.getName()).thenReturn("client");
+      when(session.getInboundPreparation(anyInt())).thenReturn(null);
       when(session.findDestination(anyString(), eq(DestinationType.TOPIC)))
           .thenReturn(CompletableFuture.completedFuture(destination));
       when(destination.storeMessageAsync(any())).thenReturn(completion);

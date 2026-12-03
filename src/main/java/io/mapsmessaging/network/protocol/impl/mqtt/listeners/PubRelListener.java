@@ -20,43 +20,44 @@
 package io.mapsmessaging.network.protocol.impl.mqtt.listeners;
 
 import io.mapsmessaging.api.Session;
-import io.mapsmessaging.api.Transaction;
 import io.mapsmessaging.network.io.EndPoint;
 import io.mapsmessaging.network.protocol.Protocol;
+import io.mapsmessaging.network.protocol.impl.mqtt.MQTTProtocol;
 import io.mapsmessaging.network.protocol.impl.mqtt.packet.MQTTPacket;
 import io.mapsmessaging.network.protocol.impl.mqtt.packet.MalformedException;
 import io.mapsmessaging.network.protocol.impl.mqtt.packet.PubComp;
 import io.mapsmessaging.network.protocol.impl.mqtt.packet.PubRel;
 
 import java.io.IOException;
+import java.util.concurrent.CompletableFuture;
 
 public class PubRelListener extends PacketListener {
 
   @Override
   public MQTTPacket handlePacket(MQTTPacket mqttPacket, Session session, EndPoint endPoint, Protocol protocol) throws MalformedException {
     PubRel pubRel = (PubRel) mqttPacket;
-    Transaction transaction = session.getTransaction(session.getName() + "_" + pubRel.getPacketIdentifier());
-    if (transaction != null) {
-      try {
-        transaction.commit();
-      } catch (IOException e) {
+    int packetId = pubRel.getPacketIdentifier();
+    CompletableFuture<Void> completion = session.commitInboundTransaction(packetId);
+    PubComp pubComp = new PubComp(packetId);
+    if (completion == null) {
+      return pubComp;
+    }
+    MQTTProtocol mqtt = (MQTTProtocol) protocol;
+    completion.whenComplete((ignored, failure) -> {
+      if (!mqtt.isDeliverySessionActive(session) || !session.ownsInboundTransactions()) {
+        return;
+      }
+      if (failure != null) {
         try {
           protocol.close();
-        } catch (IOException ioException) {
-          // Closing the protocol
+        } catch (IOException ignoredClose) {
+          // Already handling a failed transaction.
         }
-      }
-    }
-    PubComp pubComp = new PubComp(pubRel.getPacketIdentifier());
-    pubComp.setCallback(()-> {
-      if (transaction != null) {
-        try {
-          session.closeTransaction(transaction);
-        } catch (IOException e) {
-          // catch & ignore
-        }
+      } else {
+        pubComp.setCallback(() -> session.acknowledgeInboundTransaction(packetId, completion));
+        mqtt.writeFrame(pubComp);
       }
     });
-    return pubComp;
+    return null;
   }
 }

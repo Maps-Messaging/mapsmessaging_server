@@ -27,8 +27,33 @@ import static org.junit.jupiter.api.Assertions.*;
 class TopicAliasMappingCoverageTest {
 
   @Test
+  void aliasesAreDisabledUntilNegotiated() {
+    TopicAliasMapping mapping = new TopicAliasMapping("test");
+    assertEquals(0, mapping.getMaximum());
+    assertNull(mapping.create("topic"));
+    assertFalse(mapping.add("topic", new TopicAlias(1)));
+  }
+
+  @Test
+  void acceptsFullUnsignedAliasRangeAndClearsOnRenegotiation() {
+    TopicAliasMapping mapping = new TopicAliasMapping("test");
+    for (int maximum : new int[]{1, 32767, 65535}) {
+      mapping.setMaximum(maximum);
+      assertEquals(maximum, mapping.getMaximum());
+      assertTrue(mapping.add("topic", new TopicAlias(maximum)));
+      assertEquals("topic", mapping.find(maximum));
+      assertFalse(mapping.add("invalid", new TopicAlias(maximum + 1)));
+    }
+    mapping.setMaximum(0);
+    assertNull(mapping.find(65535));
+    assertNull(mapping.find("topic"));
+    assertNull(mapping.create("new"));
+  }
+
+  @Test
   void addAndLookupWorksInBothDirections() {
     TopicAliasMapping mapping = new TopicAliasMapping("test");
+    mapping.setMaximum(8);
     TopicAlias alias = new TopicAlias(7);
 
     assertTrue(mapping.add("a/b", alias));
@@ -49,6 +74,7 @@ class TopicAliasMappingCoverageTest {
   void duplicateTopicNameIsRejected() {
     TopicAliasMapping mapping = new TopicAliasMapping("test");
 
+    mapping.setMaximum(8);
     assertTrue(mapping.add("a/b", new TopicAlias(1)));
     assertFalse(mapping.add("a/b", new TopicAlias(2)));
     assertEquals(1, mapping.size());
@@ -67,6 +93,7 @@ class TopicAliasMappingCoverageTest {
   void createAllocatesNextAvailableAlias() {
     TopicAliasMapping mapping = new TopicAliasMapping("test");
 
+    mapping.setMaximum(8);
     TopicAlias first = mapping.create("first");
     TopicAlias second = mapping.create("second");
 
@@ -79,6 +106,7 @@ class TopicAliasMappingCoverageTest {
   @Test
   void clearAllRemovesBothIndexesAndAllowsReuse() {
     TopicAliasMapping mapping = new TopicAliasMapping("test");
+    mapping.setMaximum(8);
     mapping.add("a", new TopicAlias(4));
 
     mapping.clearAll();

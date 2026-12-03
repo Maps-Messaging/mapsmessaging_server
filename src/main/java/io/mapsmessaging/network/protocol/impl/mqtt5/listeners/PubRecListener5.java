@@ -19,10 +19,10 @@
 
 package io.mapsmessaging.network.protocol.impl.mqtt5.listeners;
 
-import io.mapsmessaging.network.protocol.impl.mqtt.PacketIdManager;
 import io.mapsmessaging.api.Session;
 import io.mapsmessaging.network.io.EndPoint;
 import io.mapsmessaging.network.protocol.Protocol;
+import io.mapsmessaging.network.protocol.impl.mqtt.PacketIdManager;
 import io.mapsmessaging.network.protocol.impl.mqtt.PacketIdentifierMap;
 import io.mapsmessaging.network.protocol.impl.mqtt5.MQTT5Protocol;
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.MQTTPacket5;
@@ -43,7 +43,8 @@ public class PubRecListener5 extends PacketListener5 {
     if (Byte.toUnsignedInt(pubRec.getStatusCode().getValue()) >= 0x80) {
       boolean accepted = manager.isAwaitingPubComp(pubRec.getPacketIdentifier());
       PacketIdentifierMap rejected = manager.completePacketId(pubRec.getPacketIdentifier());
-      if (!accepted && rejected != null && rejected.getSubscription() != null) rejected.getSubscription().ackReceived(rejected.getMessageId());
+      if (!accepted && rejected != null && rejected.getSubscription() != null)
+        rejected.getSubscription().ackReceived(rejected.getMessageId());
       return null;
     }
     PacketIdentifierMap mapping = manager.receivedPacket(pubRec.getPacketIdentifier());
@@ -54,7 +55,8 @@ public class PubRecListener5 extends PacketListener5 {
         ((MQTT5Protocol) protocol).sendPubRelAfterBrokerAck(pubRec.getPacketIdentifier());
         return null;
       }
-      if (!accepted && mapping.getSubscription() != null) mapping.getSubscription().ackReceived(mapping.getMessageId());
+      if (!accepted && mapping.getSubscription() != null)
+        mapping.getSubscription().ackReceived(mapping.getMessageId());
       return new PubRel5(mapping.getPacketIdentifier());
     }
     PubRel5 pubRel = new PubRel5(pubRec.getPacketIdentifier());

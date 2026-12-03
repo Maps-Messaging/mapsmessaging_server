@@ -40,20 +40,13 @@ import io.mapsmessaging.network.io.Packet;
 import io.mapsmessaging.network.io.ServerPacket;
 import io.mapsmessaging.network.protocol.EndOfBufferException;
 import io.mapsmessaging.network.protocol.Protocol;
-import io.mapsmessaging.network.protocol.impl.mqtt.InboundPublishFlow;
-import io.mapsmessaging.network.protocol.impl.mqtt.MqttKeepAliveManager;
-import io.mapsmessaging.network.protocol.impl.mqtt.PacketIdManager;
-import io.mapsmessaging.network.protocol.impl.mqtt.RemoteSubscriptionProtocol;
-import io.mapsmessaging.network.protocol.impl.mqtt.RemoteSubscriptionTracker;
+import io.mapsmessaging.network.protocol.impl.mqtt.*;
 import io.mapsmessaging.network.protocol.impl.mqtt.packet.MalformedException;
 import io.mapsmessaging.network.protocol.impl.mqtt.packet.SubscriptionInfo;
 import io.mapsmessaging.network.protocol.impl.mqtt5.listeners.PacketListenerFactory5;
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.*;
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.*;
 import io.mapsmessaging.selector.operators.ParserExecutor;
-import io.mapsmessaging.utilities.collections.NaturalOrderedLongList;
-import io.mapsmessaging.utilities.collections.bitset.BitSetFactory;
-import io.mapsmessaging.utilities.collections.bitset.BitSetFactoryImpl;
 import io.mapsmessaging.utilities.filtering.NamespaceFilters;
 import io.mapsmessaging.utilities.threads.SimpleTaskScheduler;
 import lombok.Getter;
@@ -85,26 +78,23 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
   private final PacketListenerFactory5 packetListenerFactory;
   @Getter
   private final PacketIdManager packetIdManager;
-  private record PubRelGate(io.mapsmessaging.storage.delivery.PacketIdDelivery delivery,
-                            java.util.concurrent.CompletableFuture<Void> future, java.util.concurrent.atomic.AtomicBoolean ready) {}
   private final java.util.Map<Integer, PubRelGate> pubRelAcknowledgements = new java.util.concurrent.ConcurrentHashMap<>();
-  @Getter
-  private final NaturalOrderedLongList clientOutstanding;
   @Getter
   private final TopicAliasMapping clientTopicAliasMapping;
   @Getter
   private final TopicAliasMapping serverTopicAliasMapping;
-
-  @Getter
-  private volatile boolean closed;
-
   @Getter
   private final int serverReceiveMaximum;
   @Getter
   private final int clientReceiveMaximum;
   @Getter
   private final int minimumKeepAlive;
-
+  @Getter
+  private final MqttConfig mqttConfig;
+  @Getter
+  private final RemoteSubscriptionTracker remoteSubscriptionTracker;
+  @Getter
+  private volatile boolean closed;
   @Getter
   private Session session;
   @Getter
@@ -120,16 +110,8 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
   @Setter
   private boolean sendProblemInformation;
   @Getter
-  private final MqttConfig mqttConfig;
-
-  @Getter
-  private final RemoteSubscriptionTracker remoteSubscriptionTracker;
-
-  @Getter
   private volatile String connectionSessionId;
-
   private ScheduledFuture<?> connectionTimeOut = null;
-
 
   public MQTT5Protocol(EndPoint endPoint) throws IOException {
     super(endPoint, endPoint.getConfig().getProtocolConfig("mqtt"));
@@ -143,32 +125,27 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
     logger.log(ServerLogMessages.MQTT5_INITIALISATION);
     clientTopicAliasMapping = new TopicAliasMapping("Client");
     serverTopicAliasMapping = new TopicAliasMapping("Server");
-    mqttConfig = (MqttConfig)protocolConfig;
+    mqttConfig = (MqttConfig) protocolConfig;
     maxBufferSize = mqttConfig.getMaximumBufferSize();
     serverReceiveMaximum = mqttConfig.getServerReceiveMaximum();
     clientReceiveMaximum = mqttConfig.getClientReceiveMaximum();
     int clientMaximumTopicAlias = mqttConfig.getClientMaximumTopicAlias();
     clientTopicAliasMapping.setMaximum(clientMaximumTopicAlias);
-    int serverMaximumTopicAlias = mqttConfig.getServerMaximumTopicAlias();
-    serverTopicAliasMapping.setMaximum(serverMaximumTopicAlias);
+    // Outbound aliases are disabled until the peer advertises its receive limit.
     keepAlive = mqttConfig.getMaxServerKeepAlive() * 1000L;
     minimumKeepAlive = mqttConfig.getMinServerKeepAlive();
     keepAliveManager = new MqttKeepAliveManager();
     createSelectorTask(false);
-    inboundPublishes = new InboundPublishFlow(endPoint::executeOnSelector, () -> selectorTask.suspendReads(),
-        beforeReplay -> selectorTask.resumeReadsOnSelector(beforeReplay), this::failInboundPublish);
+    inboundPublishes = new InboundPublishFlow(endPoint::executeOnSelector, () -> selectorTask.suspendReads(), beforeReplay -> selectorTask.resumeReadsOnSelector(beforeReplay), this::failInboundPublish);
     packetListenerFactory = new PacketListenerFactory5();
     packetFactory = new PacketFactory5(this);
     closed = false;
     packetIdManager = new PacketIdManager();
     remoteSubscriptionTracker = new RemoteSubscriptionTracker(packetIdManager);
-    BitSetFactory bitsetFactory = new BitSetFactoryImpl(DefaultConstants.BITSET_BLOCK_SIZE);
-    clientOutstanding = new NaturalOrderedLongList(0, bitsetFactory);
     SaslConfigDTO saslConfig = endPoint.getConfig().getSaslConfig();
-    if( saslConfig!= null){
+    if (saslConfig != null) {
       authenticationContext = new AuthenticationContext(saslConfig.getMechanism(), saslConfig.getRealmName(), getName(), endPoint.getConfig());
-    }
-    else{
+    } else {
       authenticationContext = null;
     }
   }
@@ -202,10 +179,10 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
       }
     } finally {
       authenticationContext = null;
-      if(selectorTask.isOpen()){
+      if (selectorTask.isOpen()) {
         selectorTask.close();
       }
-      if(session != null && !session.isClosed()){
+      if (session != null && !session.isClosed()) {
         SessionManager.getInstance().close(session, false);
       }
       super.close();
@@ -220,16 +197,17 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
   public void connect(@NonNull @NotNull String sessionId, String username, String password, Publish5 willMsg) throws IOException {
     Connect5 connect = new Connect5();
     connect.setCleanSession(false);
-    connect.setKeepAlive((int)(keepAlive)/1000);
+    connect.setKeepAlive((int) (keepAlive) / 1000);
     connect.add(new SessionExpiryInterval(mqttConfig.getMaximumSessionExpiry()));
     connect.add(new ReceiveMaximum(serverReceiveMaximum));
+    connect.add(new TopicAliasMaximum(clientTopicAliasMapping.getMaximum()));
     if (username != null) {
       connect.setUsername(username);
     }
     if (password != null) {
       connect.setPassword(password.trim().toCharArray());
     }
-    if(willMsg != null){
+    if (willMsg != null) {
       connect.setWillFlag(true);
       connect.setWillTopic(willMsg.getDestinationName());
       connect.setWillMsg(willMsg.getPayload());
@@ -254,8 +232,6 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
     }
   }
 
-
-
   @Override
   public String getSessionId() {
     if (session == null) {
@@ -266,7 +242,8 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
 
   @Override
   public void setSession(Session session) {
-    if (this.session != session) pubRelAcknowledgements.clear();
+    if (this.session != session)
+      pubRelAcknowledgements.clear();
     this.session = session;
     try {
       packetIdManager.bindStore(session.getOrCreatePacketIdStore(65535));
@@ -324,7 +301,9 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
     }
   }
 
-  /** Called after CONNACK and before waking engine deliveries already accepted at PUBREC. */
+  /**
+   * Called after CONNACK and before waking engine deliveries already accepted at PUBREC.
+   */
   public boolean isDeliverySessionActive(Session candidate) {
     return !closed && session == candidate && candidate != null && !candidate.isClosed();
   }
@@ -338,7 +317,9 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
     pubRelAcknowledgements.remove(packetId);
   }
 
-  /** PUBREL is safe only once its exact broker interest has been durably acknowledged. */
+  /**
+   * PUBREL is safe only once its exact broker interest has been durably acknowledged.
+   */
   public java.util.concurrent.CompletableFuture<Void> sendPubRelAfterBrokerAck(int packetId) {
     Session activeSession = session;
     if (!isDeliverySessionActive(activeSession)) {
@@ -349,15 +330,17 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
       return java.util.concurrent.CompletableFuture.completedFuture(null);
     }
     PubRelGate gate;
-    for (;;) {
+    for (; ; ) {
       PubRelGate existing = pubRelAcknowledgements.get(packetId);
       if (existing != null && existing.delivery().equals(delivery)) {
-        if (existing.ready().get() && isDeliverySessionActive(activeSession)) writeFrame(new io.mapsmessaging.network.protocol.impl.mqtt5.packet.PubRel5(packetId));
+        if (existing.ready().get() && isDeliverySessionActive(activeSession))
+          writeFrame(new io.mapsmessaging.network.protocol.impl.mqtt5.packet.PubRel5(packetId));
         return existing.future();
       }
       gate = new PubRelGate(delivery, new java.util.concurrent.CompletableFuture<>(), new java.util.concurrent.atomic.AtomicBoolean());
       if (existing == null) {
-        if (pubRelAcknowledgements.putIfAbsent(packetId, gate) == null) break;
+        if (pubRelAcknowledgements.putIfAbsent(packetId, gate) == null)
+          break;
       } else if (pubRelAcknowledgements.replace(packetId, existing, gate)) {
         existing.future().complete(null);
         break;
@@ -372,7 +355,8 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
             ownedGate.future().complete(null);
             return;
           }
-          if (error == null && !isDeliverySessionActive(activeSession)) error = new IOException("Delivery session is closed");
+          if (error == null && !isDeliverySessionActive(activeSession))
+            error = new IOException("Delivery session is closed");
           if (error == null) {
             ownedGate.ready().set(true);
             writeFrame(new io.mapsmessaging.network.protocol.impl.mqtt5.packet.PubRel5(packetId));
@@ -411,7 +395,8 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
       return java.util.concurrent.CompletableFuture.failedFuture(new IOException("Delivery session is closed"));
     }
     java.util.List<java.util.concurrent.CompletableFuture<Void>> recovered = new java.util.ArrayList<>();
-    for (int packetId : packetIdManager.getAwaitingPubCompPacketIds()) recovered.add(sendPubRelAfterBrokerAck(packetId));
+    for (int packetId : packetIdManager.getAwaitingPubCompPacketIds())
+      recovered.add(sendPubRelAfterBrokerAck(packetId));
     return java.util.concurrent.CompletableFuture.allOf(recovered.toArray(java.util.concurrent.CompletableFuture[]::new));
   }
 
@@ -497,15 +482,11 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
       ThreadContext.put("endpoint", endPoint.getName());
       ThreadContext.put("version", getVersion());
       long now = System.currentTimeMillis();
-      MqttKeepAliveManager.Action action = endPoint.isClient()
-          ? keepAliveManager.checkClient(now, endPoint.getLastWrite(), keepAlive)
-          : isReadPaused() ? MqttKeepAliveManager.Action.NONE
-              : keepAliveManager.checkServer(now, Math.max(endPoint.getLastRead(), inboundPublishes.getLastResumeTime()), keepAlive);
+      MqttKeepAliveManager.Action action = endPoint.isClient() ? keepAliveManager.checkClient(now, endPoint.getLastWrite(), keepAlive) : isReadPaused() ? MqttKeepAliveManager.Action.NONE : keepAliveManager.checkServer(now, Math.max(endPoint.getLastRead(), inboundPublishes.getLastResumeTime()), keepAlive);
       if (action == MqttKeepAliveManager.Action.SEND_PING) {
         logger.log(ServerLogMessages.MQTT5_KEEP_ALIVE_CHECK, keepAlive);
         writeFrame(new PingReq5());
-      } else if (action == MqttKeepAliveManager.Action.DISCONNECT && !isReadPaused()
-          && (inboundPublishes.getLastResumeTime() == 0L || now - inboundPublishes.getLastResumeTime() >= keepAlive)) {
+      } else if (action == MqttKeepAliveManager.Action.DISCONNECT && !isReadPaused() && (inboundPublishes.getLastResumeTime() == 0L || now - inboundPublishes.getLastResumeTime() >= keepAlive)) {
         logger.log(ServerLogMessages.MQTT_DISCONNECT_TIMEOUT);
         closeAfterKeepAliveTimeout(activeSession);
       }
@@ -584,7 +565,7 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
     }
     boolean retainedReplay = messageEvent.getSubscription().isRetainedReplay(messageEvent.getMessage().getIdentifier());
     ParsedMessage parsedMessage = parseOutboundMessage(messageEvent, context);
-    if(parsedMessage == null) {
+    if (parsedMessage == null) {
       packetIdManager.discard(messageEvent.getSubscription(), messageEvent.getMessage().getIdentifier());
       packetIdManager.releaseSendSlot(messageEvent.getSubscription());
       return;
@@ -601,44 +582,49 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
     }
   }
 
-  private void sendPublishFrame(@NonNull @NotNull String normalisedName, @NonNull @NotNull SubscribedEventManager subscription, @NonNull @NotNull SubscriptionContext subInfo, @NonNull @NotNull Message message,
-                                @NonNull @NotNull Runnable completionTask, boolean retainedReplay) {
+  private void sendPublishFrame(@NonNull @NotNull String normalisedName, @NonNull @NotNull SubscribedEventManager subscription, @NonNull @NotNull SubscriptionContext subInfo, @NonNull @NotNull Message message, @NonNull @NotNull Runnable completionTask, boolean retainedReplay) {
     if (reconcileRecoveredDelivery(subscription, message.getIdentifier(), completionTask)) {
       return;
     }
     QualityOfService qos = QualityOfService.getInstance(Math.min(subInfo.getQualityOfService().getLevel(), message.getQualityOfService().getLevel()));
     Integer existingId = packetIdManager.getPacketIdentifier(subscription, message.getIdentifier());
-    if (existingId != null && packetIdManager.getPacketQos(existingId) > 0) qos = QualityOfService.getInstance(packetIdManager.getPacketQos(existingId));
+    if (existingId != null && packetIdManager.getPacketQos(existingId) > 0)
+      qos = QualityOfService.getInstance(packetIdManager.getPacketQos(existingId));
     int packetId = getPacketId(qos, subscription, message);
     Runnable r;
-    if(subInfo.getQualityOfService().getLevel() != 0 && qos.getLevel() == 0) {
+    if (subInfo.getQualityOfService().getLevel() != 0 && qos.getLevel() == 0) {
       r = () -> {
         completionTask.run();
         subscription.ackReceived(message.getIdentifier());
       };
-    }
-    else {
+    } else {
       r = completionTask;
     }
 
-    TopicAlias alias = serverTopicAliasMapping.find(normalisedName);
-    String destinationName = normalisedName;
-    if (alias != null) {
-      destinationName = "";
-    } else {
-      if (serverTopicAliasMapping.size() < serverTopicAliasMapping.getMaximum()) {
-        alias = serverTopicAliasMapping.create(destinationName);
+    // Alias registration and enqueue must be atomic with respect to alias reuse.
+    synchronized (serverTopicAliasMapping) {
+      TopicAlias alias = serverTopicAliasMapping.find(normalisedName);
+      String destinationName = normalisedName;
+      if (alias != null) {
+        destinationName = "";
+      } else {
+        if (serverTopicAliasMapping.size() < serverTopicAliasMapping.getMaximum()) {
+          alias = serverTopicAliasMapping.create(destinationName);
+        }
       }
+      boolean retain = retainedReplay || (subInfo.isRetainAsPublish() && message.isRetain());
+      Publish5 publish = new Publish5(message.getOpaqueData(), qos, packetId, destinationName, retain, qos.isSendPacketId() && packetIdManager.isExistingPacketId(packetId));
+      if (alias != null) {
+        publish.add(alias);
+      }
+      addProperties(message, publish, subscription);
+      publish.setCallback(r);
+      writeFrame(publish);
     }
-    boolean retain = retainedReplay || (subInfo.isRetainAsPublish() && message.isRetain());
-    Publish5 publish = new Publish5(message.getOpaqueData(), qos, packetId, destinationName, retain,
-        qos.isSendPacketId() && packetIdManager.isExistingPacketId(packetId));
-    if (alias != null) {
-      publish.add(alias);
-    }
-    addProperties(message, publish, subscription);
-    publish.setCallback(r);
-    writeFrame(publish);
+  }
+
+  public void setOutboundTopicAliasMaximum(int maximum) {
+    serverTopicAliasMapping.setMaximum(maximum);
   }
 
   private boolean reconcileRecoveredDelivery(SubscribedEventManager subscription, long messageId, Runnable completion) {
@@ -711,7 +697,7 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
 
   @Override
   public void subscribeRemote(@NonNull @NotNull String resource, @NonNull @NotNull String mappedResource, @NonNull @NotNull QualityOfService qos, @Nullable ParserExecutor parser, @Nullable InterServerTransformation transformer, StatisticsConfigDTO statistics, Map<String, Object> linkProperties) throws IOException {
-    super.subscribeRemote(resource,mappedResource, qos, parser, transformer,statistics, linkProperties);
+    super.subscribeRemote(resource, mappedResource, qos, parser, transformer, statistics, linkProperties);
     Subscribe5 subscribe = new Subscribe5();
     subscribe.setMessageId(remoteSubscriptionTracker.register(List.of(resource)));
     subscribe.getSubscriptionList().add(new SubscriptionInfo(resource, qos));
@@ -719,23 +705,26 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
   }
 
   @Override
-  public void unsubscribeRemote(@NonNull @NotNull String resource){
+  public void unsubscribeRemote(@NonNull @NotNull String resource) {
     Unsubscribe5 unsubscribe = new Unsubscribe5(List.of(resource));
     unsubscribe.setMessageId(packetIdManager.nextControlPacketIdentifier());
     writeFrame(unsubscribe);
   }
 
   @Override
-  public void subscribeLocal(@NonNull @NotNull String resource, @NonNull @NotNull String mappedResource, @NonNull @NotNull QualityOfService qos, @Nullable String selector, @Nullable InterServerTransformation transformer, @Nullable NamespaceFilters namespaceFilters, StatisticsConfigDTO statistics, Map<String, Object> linkProperties)
-      throws IOException {
+  public void subscribeLocal(@NonNull @NotNull String resource, @NonNull @NotNull String mappedResource, @NonNull @NotNull QualityOfService qos, @Nullable String selector, @Nullable InterServerTransformation transformer, @Nullable NamespaceFilters namespaceFilters, StatisticsConfigDTO statistics, Map<String, Object> linkProperties) throws IOException {
     super.subscribeLocal(resource, mappedResource, qos, selector, transformer, namespaceFilters, statistics, linkProperties);
     SubscriptionContextBuilder builder = createSubscriptionContextBuilder(resource, selector, qos, 1024);
     session.addSubscription(builder.build());
   }
 
   @Override
-  public void unsubscribeLocal(@NonNull @NotNull String resource){
+  public void unsubscribeLocal(@NonNull @NotNull String resource) {
     session.removeSubscription(resource);
+  }
+
+  private record PubRelGate(io.mapsmessaging.storage.delivery.PacketIdDelivery delivery,
+                            java.util.concurrent.CompletableFuture<Void> future, java.util.concurrent.atomic.AtomicBoolean ready) {
   }
 
 }

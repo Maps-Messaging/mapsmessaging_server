@@ -18,7 +18,9 @@
 
 package io.mapsmessaging.network.protocol.impl.mqtt.packet;
 
-/** Validates MQTT Topic Filters before registering a broker subscription. */
+/**
+ * Validates MQTT Topic Filters before registering a broker subscription.
+ */
 public final class MqttTopicFilterValidator {
 
   private static final String SHARED_SUBSCRIPTION_PREFIX = "$share/";

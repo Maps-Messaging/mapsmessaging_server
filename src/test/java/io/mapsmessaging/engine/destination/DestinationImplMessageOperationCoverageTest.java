@@ -262,6 +262,7 @@ class DestinationImplMessageOperationCoverageTest {
     private final TaskScheduler subscriptionTaskQueue = mock(TaskScheduler.class);
 
     private Fixture() throws Exception {
+      set("pendingTransactionalMessages", new java.util.ArrayList<Long>());
       set("resource", resource);
       set("stats", stats);
       set("retainManager", retainManager);

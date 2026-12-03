@@ -19,7 +19,9 @@
 
 package io.mapsmessaging.network.protocol.impl.mqtt5.listeners;
 
-import io.mapsmessaging.api.*;
+import io.mapsmessaging.api.Destination;
+import io.mapsmessaging.api.MessageBuilder;
+import io.mapsmessaging.api.Session;
 import io.mapsmessaging.api.features.DestinationMode;
 import io.mapsmessaging.api.features.DestinationType;
 import io.mapsmessaging.api.features.Priority;
@@ -44,14 +46,12 @@ import java.io.IOException;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 public class PublishListener5 extends PacketListener5 {
 
-  public static Message createMessage(String sessionId, Collection<MessageProperty> properties, Priority priority, boolean isRetain, byte[] payload, QualityOfService qos,
-      ProtocolMessageTransformation transformation, Protocol protocol)  {
+  public static Message createMessage(String sessionId, Collection<MessageProperty> properties, Priority priority, boolean isRetain, byte[] payload, QualityOfService qos, ProtocolMessageTransformation transformation, Protocol protocol) {
     HashMap<String, String> meta = new LinkedHashMap<>();
     meta.put("protocol", "MQTT");
     meta.put("version", "5");
@@ -59,12 +59,7 @@ public class PublishListener5 extends PacketListener5 {
     meta.put("time_ms", "" + System.currentTimeMillis());
 
     MessageBuilder mb = new MessageBuilder();
-    mb.setPriority(priority)
-        .setRetain(isRetain)
-        .setOpaqueData(payload)
-        .setMeta(meta)
-        .setQoS(qos)
-        .storeOffline(qos.isStoreOffLine());
+    mb.setPriority(priority).setRetain(isRetain).setOpaqueData(payload).setMeta(meta).setQoS(qos).storeOffline(qos.isStoreOffLine());
 
     HashMap<String, TypedData> dataHashMap = new LinkedHashMap<>();
     for (MessageProperty property : properties) {
@@ -74,8 +69,7 @@ public class PublishListener5 extends PacketListener5 {
           break;
 
         case MessagePropertyFactory.MESSAGE_EXPIRY_INTERVAL:
-          mb.setMessageExpiryInterval(
-              ((MessageExpiryInterval) property).getMessageExpiryInterval(), TimeUnit.SECONDS);
+          mb.setMessageExpiryInterval(((MessageExpiryInterval) property).getMessageExpiryInterval(), TimeUnit.SECONDS);
           break;
 
         case MessagePropertyFactory.CONTENT_TYPE:
@@ -88,8 +82,7 @@ public class PublishListener5 extends PacketListener5 {
 
         case MessagePropertyFactory.USER_PROPERTY:
           UserProperty property1 = (UserProperty) property;
-          dataHashMap.put(
-              property1.getUserPropertyName(), new TypedData(property1.getUserPropertyValue()));
+          dataHashMap.put(property1.getUserPropertyName(), new TypedData(property1.getUserPropertyValue()));
           break;
 
         case MessagePropertyFactory.RESPONSE_TOPIC:
@@ -102,7 +95,7 @@ public class PublishListener5 extends PacketListener5 {
       }
     }
     mb.setDataMap(dataHashMap).build();
-    return  MessageOverrides.createMessageBuilder(protocol.getProtocolConfig().getMessageDefaults(), mb).build();
+    return MessageOverrides.createMessageBuilder(protocol.getProtocolConfig().getMessageDefaults(), mb).build();
   }
 
   // unfortunately MQTT publishing has a large number of permutations and exceeds the base limit
@@ -111,8 +104,7 @@ public class PublishListener5 extends PacketListener5 {
   @Override
   public MQTTPacket5 handlePacket(MQTTPacket5 mqttPacket, Session session, EndPoint endPoint, Protocol protocol) throws MalformedException {
     Publish5 publish = (Publish5) mqttPacket;
-    if (!endPoint.isClient()
-        && publish.getProperties().get(MessagePropertyFactory.SUBSCRIPTION_IDENTIFIER) != null) {
+    if (!endPoint.isClient() && publish.getProperties().get(MessagePropertyFactory.SUBSCRIPTION_IDENTIFIER) != null) {
       // MQTT-3.3.4-6: Subscription Identifier is server-to-client PUBLISH only.
       // Keep the property legal when this instance is acting as an MQTT client.
       ((MQTT5Protocol) protocol).setClosing(true);
@@ -133,9 +125,9 @@ public class PublishListener5 extends PacketListener5 {
       response = new PubRec5(publish.getPacketId());
     }
     if (response != null) {
-      List<Long> outstanding = ((MQTT5Protocol) protocol).getClientOutstanding();
-      int pending = outstanding.size() + ((MQTT5Protocol) protocol).getPendingInboundQos1();
-      if (pending >= ((MQTT5Protocol) protocol).getServerReceiveMaximum()) {
+      int pending = session.getPendingInboundTransactions() + ((MQTT5Protocol) protocol).getPendingInboundQos1();
+      boolean duplicate = response instanceof PubRec5 && session.hasInboundTransaction(publish.getPacketId());
+      if (!duplicate && pending >= ((MQTT5Protocol) protocol).getServerReceiveMaximum()) {
         logger.log(ServerLogMessages.MQTT5_EXCEED_MAXIMUM, pending, ((MQTT5Protocol) protocol).getServerReceiveMaximum());
         ((MQTT5Protocol) protocol).setClosing(true);
         Disconnect5 disconnect5 = new Disconnect5(StatusCode.RECEIVE_MAXIMUM_EXCEEDED);
@@ -147,9 +139,6 @@ public class PublishListener5 extends PacketListener5 {
           }
         }, 100, TimeUnit.MILLISECONDS));
         return disconnect5;
-      }
-      if (publish.getQos().equals(QualityOfService.EXACTLY_ONCE)) {
-        outstanding.add((long) publish.getPacketId());
       }
     }
 
@@ -203,39 +192,37 @@ public class PublishListener5 extends PacketListener5 {
       if (!duplicateReport.isEmpty()) {
         logger.log(ServerLogMessages.MQTT5_DUPLICATE_PROPERTIES_DETECTED, duplicateReport);
       }
+      if (response instanceof PubRec5) {
+        CompletableFuture<?> existing = session.getInboundPreparation(publish.getPacketId());
+        if (existing != null) {
+          sendPreparedResponse(existing, session, (MQTT5Protocol) protocol, response, endPoint);
+          return null;
+        }
+      }
       String lookup = protocol.parseForLookup(destinationName);
-      if(lookup.startsWith("$") && !publish.getDestinationName().toLowerCase().startsWith("$schema")){
+      if (lookup.startsWith("$") && !publish.getDestinationName().toLowerCase().startsWith("$schema")) {
         return completeImmediateResponse((MQTT5Protocol) protocol, session, response);
       }
       try {
-        Message message =
-            createMessage(
-                session.getName(),
-                publish.getProperties().values(),
-                publish.getPriority(),
-                publish.isRetain(),
-                publish.getPayload(),
-                publish.getQos(),
-                protocol.getProtocolMessageTransformation(),
-                protocol);
+        Message message = createMessage(session.getName(), publish.getProperties().values(), publish.getPriority(), publish.isRetain(), publish.getPayload(), publish.getQos(), protocol.getProtocolMessageTransformation(), protocol);
         ParsedMessage parsed = protocol.parseInboundMessage(destinationName, message);
         int sent = 0;
-        if(parsed != null){
+        if (parsed != null) {
           lookup = parsed.getDestinationName();
           message = parsed.getMessage();
           Destination destination = session.findDestination(lookup, DestinationType.TOPIC).get();
           if (destination != null) {
             if (publish.getQos().equals(QualityOfService.EXACTLY_ONCE)) {
-              sent = processTransactionalMessage(message, publish, session, destination);
+              sendPreparedResponse(session.prepareInboundTransaction(publish.getPacketId(), destination, message), session, (MQTT5Protocol) protocol, response, endPoint);
+              return null;
             } else {
-              if (response instanceof PubAck5 && session.getTransaction(session.getName() + "_" + publish.getPacketId()) != null) {
+              if (response instanceof PubAck5 && session.hasInboundTransaction(publish.getPacketId())) {
                 logger.log(ServerLogMessages.MQTT_DUPLICATE_EVENT_RECEIVED, publish.getPacketId());
                 response.setStatusCode(StatusCode.PACKET_IDENTIFIER_INUSE);
                 return completeImmediateResponse((MQTT5Protocol) protocol, session, response);
               }
               Message accepted = message;
-              ((MQTT5Protocol) protocol).submitInboundPublish(session, () -> destination.storeMessageAsync(accepted),
-                  response instanceof PubAck5 ack ? ack : null, true);
+              ((MQTT5Protocol) protocol).submitInboundPublish(session, () -> destination.storeMessageAsync(accepted), response instanceof PubAck5 ack ? ack : null, true);
               return null;
             }
           }
@@ -272,15 +259,20 @@ public class PublishListener5 extends PacketListener5 {
     return response;
   }
 
-  private int processTransactionalMessage(Message message, Publish5 publish, Session session, Destination destination) throws IOException {
-    Transaction transaction;
-    try {
-      transaction = session.startTransaction(session.getName() + "_" + publish.getPacketId());
-    } catch (TransactionException e) {
-      logger.log(ServerLogMessages.MQTT_DUPLICATE_EVENT_RECEIVED, publish.getPacketId());
-      return -1;
-    }
-    transaction.add(destination, message);
-    return 1;
+  private void sendPreparedResponse(CompletableFuture<?> preparation, Session session, MQTT5Protocol protocol, PublishMonitorPacket5 response, EndPoint endPoint) {
+    preparation.whenComplete((ignored, failure) -> {
+      if (!protocol.isDeliverySessionActive(session) || !session.ownsInboundTransactions()) {
+        return;
+      }
+      if (failure != null) {
+        try {
+          endPoint.close();
+        } catch (IOException ignoredClose) {
+          // Already handling a failed preparation.
+        }
+      } else if (response != null) {
+        protocol.writeFrame(response);
+      }
+    });
   }
 }

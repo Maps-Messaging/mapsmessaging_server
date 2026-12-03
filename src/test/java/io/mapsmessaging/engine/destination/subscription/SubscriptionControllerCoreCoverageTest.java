@@ -342,6 +342,7 @@ class SubscriptionControllerCoreCoverageTest {
 
     SubscriptionControllerJMX jmx = mock(SubscriptionControllerJMX.class);
 
+    set(controller, "inboundTransactionState", new io.mapsmessaging.engine.session.InboundTransactionState());
     set(controller, "destinationManager", destinationFactory);
     set(controller, "sessionId", "session");
     set(controller, "uniqueSessionId", "unique");

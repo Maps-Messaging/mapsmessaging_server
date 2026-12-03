@@ -9,6 +9,7 @@ package io.mapsmessaging.network.protocol.impl.mqtt5;
 
 import io.mapsmessaging.api.MessageEvent;
 import io.mapsmessaging.api.Session;
+import io.mapsmessaging.api.SessionContextBuilder;
 import io.mapsmessaging.api.SubscribedEventManager;
 import io.mapsmessaging.api.features.QualityOfService;
 import io.mapsmessaging.api.message.Message;
@@ -20,6 +21,8 @@ import io.mapsmessaging.engine.destination.subscription.SubscriptionContext;
 import io.mapsmessaging.network.io.EndPoint;
 import io.mapsmessaging.network.io.EndPointStatus;
 import io.mapsmessaging.network.io.ServerPacket;
+import io.mapsmessaging.network.protocol.impl.mqtt5.listeners.ConnectListener5;
+import io.mapsmessaging.network.protocol.impl.mqtt5.packet.Connect5;
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.Publish5;
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.Subscribe5;
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.Unsubscribe5;
@@ -32,11 +35,13 @@ import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.PayloadFor
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.ResponseTopic;
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.SubscriptionIdentifier;
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.TopicAlias;
+import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.TopicAliasMaximum;
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.UserProperty;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
@@ -45,6 +50,12 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
@@ -159,8 +170,9 @@ class MQTT5ProtocolBranchCoverageTest {
   }
 
   @Test
-  void topicAliasIsCreatedReusedAndStopsAtConfiguredMaximum() throws Exception {
+  void topicAliasIsCreatedReusedAndStopsAtNegotiatedMaximum() throws Exception {
     Fixture fixture = fixture(2);
+    fixture.protocol.setOutboundTopicAliasMaximum(2);
     SubscribedEventManager subscription =
         subscription(QualityOfService.AT_MOST_ONCE, false, -1);
 
@@ -192,6 +204,92 @@ class MQTT5ProtocolBranchCoverageTest {
 
     assertEquals("/gamma", overLimit.getDestinationName());
     assertNull(topicAlias(overLimit));
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {-1, 0, 1, 32767, 65535})
+  void connectNegotiatesOutboundAliasLimitIndependentlyOfConfiguration(int maximum) throws Exception {
+    Fixture fixture = fixture(8);
+    assertEquals(0, fixture.protocol.getServerTopicAliasMapping().getMaximum());
+    assertEquals(32767, fixture.protocol.getClientTopicAliasMapping().getMaximum());
+
+    Connect5 connect = new Connect5();
+    if (maximum >= 0) {
+      connect.add(new TopicAliasMaximum(maximum));
+    }
+    Method parse = ConnectListener5.class.getDeclaredMethod("parseProperties", MQTT5Protocol.class, Connect5.class, SessionContextBuilder.class);
+    parse.setAccessible(true);
+    parse.invoke(new ConnectListener5(), fixture.protocol, connect, mock(SessionContextBuilder.class));
+
+    assertEquals(Math.max(0, maximum), fixture.protocol.getServerTopicAliasMapping().getMaximum());
+    assertEquals(32767, fixture.protocol.getClientTopicAliasMapping().getMaximum());
+    SubscribedEventManager subscription = subscription(QualityOfService.AT_MOST_ONCE, false, -1);
+    Publish5 retained = fixture.sendPublish("/alpha", subscription, message(1, QualityOfService.AT_MOST_ONCE, true, "retained"), mock(Runnable.class), true);
+    Publish5 live = fixture.sendPublish("/alpha", subscription, message(2, QualityOfService.AT_MOST_ONCE, false, "live"), mock(Runnable.class), false);
+    assertTrue(retained.isRetain());
+    assertFalse(live.isRetain());
+    assertEquals("/alpha", retained.getDestinationName());
+    if (maximum <= 0) {
+      assertNull(topicAlias(retained));
+      assertNull(topicAlias(live));
+      assertEquals("/alpha", live.getDestinationName());
+    } else {
+      assertEquals(1, topicAlias(retained).getTopicAlias());
+      assertEquals(1, topicAlias(live).getTopicAlias());
+      assertEquals("", live.getDestinationName());
+    }
+  }
+
+  @Test
+  void concurrentAliasReuseCannotOvertakeRegistrationFrame() throws Exception {
+    Fixture fixture = fixture(0);
+    fixture.protocol.setOutboundTopicAliasMaximum(1);
+    SubscribedEventManager subscription = subscription(QualityOfService.AT_MOST_ONCE, false, -1);
+    Message firstMessage = message(1, QualityOfService.AT_MOST_ONCE, false, "first");
+    Message secondMessage = message(2, QualityOfService.AT_MOST_ONCE, false, "second");
+    Runnable completion = mock(Runnable.class);
+    CountDownLatch firstAtWrite = new CountDownLatch(1);
+    CountDownLatch releaseFirst = new CountDownLatch(1);
+    CountDownLatch secondStarted = new CountDownLatch(1);
+    doAnswer(invocation -> {
+      Publish5 publish = invocation.getArgument(0);
+      if ("/alpha".equals(publish.getDestinationName())) {
+        firstAtWrite.countDown();
+        assertTrue(releaseFirst.await(5, TimeUnit.SECONDS));
+      }
+      assertTrue(Thread.holdsLock(fixture.protocol.getServerTopicAliasMapping()));
+      fixture.frames.add(publish);
+      return null;
+    }).when(fixture.protocol).writeFrame(any(ServerPacket.class));
+
+    ExecutorService executor = Executors.newFixedThreadPool(2);
+    try {
+      Future<?> first = executor.submit(() -> {
+        fixture.invokePublish("/alpha", subscription, firstMessage, completion, false);
+        return null;
+      });
+      assertTrue(firstAtWrite.await(5, TimeUnit.SECONDS));
+      Future<?> second = executor.submit(() -> {
+        secondStarted.countDown();
+        fixture.invokePublish("/alpha", subscription, secondMessage, completion, false);
+        return null;
+      });
+      assertTrue(secondStarted.await(5, TimeUnit.SECONDS));
+      assertThrows(TimeoutException.class, () -> second.get(100, TimeUnit.MILLISECONDS));
+      releaseFirst.countDown();
+      first.get(5, TimeUnit.SECONDS);
+      second.get(5, TimeUnit.SECONDS);
+
+      assertEquals(2, fixture.frames.size());
+      Publish5 registered = assertInstanceOf(Publish5.class, fixture.frames.get(0));
+      Publish5 reused = assertInstanceOf(Publish5.class, fixture.frames.get(1));
+      assertEquals("/alpha", registered.getDestinationName());
+      assertEquals("", reused.getDestinationName());
+      assertEquals(topicAlias(registered).getTopicAlias(), topicAlias(reused).getTopicAlias());
+    } finally {
+      releaseFirst.countDown();
+      executor.shutdownNow();
+    }
   }
 
   @ParameterizedTest
@@ -676,6 +774,18 @@ class MQTT5ProtocolBranchCoverageTest {
         Message message,
         Runnable completion,
         boolean retainedReplay) throws Exception {
+      int before = frames.size();
+      invokePublish(topic, subscription, message, completion, retainedReplay);
+      assertEquals(before + 1, frames.size());
+      return assertInstanceOf(Publish5.class, frames.get(frames.size() - 1));
+    }
+
+    private void invokePublish(
+        String topic,
+        SubscribedEventManager subscription,
+        Message message,
+        Runnable completion,
+        boolean retainedReplay) throws Exception {
       Method method = MQTT5Protocol.class.getDeclaredMethod(
           "sendPublishFrame",
           String.class,
@@ -685,10 +795,7 @@ class MQTT5ProtocolBranchCoverageTest {
           Runnable.class,
           boolean.class);
       method.setAccessible(true);
-      int before = frames.size();
       method.invoke(protocol, topic, subscription, subscription.getContext(), message, completion, retainedReplay);
-      assertEquals(before + 1, frames.size());
-      return assertInstanceOf(Publish5.class, frames.get(frames.size() - 1));
     }
 
     private int getPacketId(

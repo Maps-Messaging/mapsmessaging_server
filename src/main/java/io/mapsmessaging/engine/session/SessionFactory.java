@@ -25,8 +25,7 @@ import io.mapsmessaging.engine.session.security.SecurityContext;
 
 class SessionFactory {
 
-  SessionImpl create(SessionContext context, SecurityContext securityContext, DestinationManager destinationManager,
-      SubscriptionController subscriptionController, PersistentSessionManager persistentSessionManager) {
+  SessionImpl create(SessionContext context, SecurityContext securityContext, DestinationManager destinationManager, SubscriptionController subscriptionController, PersistentSessionManager persistentSessionManager) {
     SessionDestinationManager sessionDestinationManager = new SessionDestinationManager(destinationManager);
     if (context.isPersistentSession()) {
       return new PersistentSession(context, securityContext, sessionDestinationManager, subscriptionController, persistentSessionManager);

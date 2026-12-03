@@ -39,6 +39,7 @@ import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.MessagePro
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.MessagePropertyFactory;
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.ReceiveMaximum;
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.ServerKeepAlive;
+import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.TopicAliasMaximum;
 import io.mapsmessaging.network.protocol.transformation.ProtocolMessageTransformation;
 import io.mapsmessaging.network.protocol.transformation.TransformationManager;
 
@@ -49,8 +50,13 @@ public class ConnAckListener5 extends PacketListener5 {
 
   @Override
   public MQTTPacket5 handlePacket(MQTTPacket5 mqttPacket, Session session, EndPoint endPoint, Protocol protocol) throws MalformedException {
-    MQTT5Protocol mqtt5Protocol = (MQTT5Protocol)protocol;
-    if(mqtt5Protocol.getSession() != null){
+    MQTT5Protocol mqtt5Protocol = (MQTT5Protocol) protocol;
+    ConnAck5 connAck = (ConnAck5) mqttPacket;
+    if (connAck.getStatusCode() == StatusCode.SUCCESS) {
+      MessageProperty aliasMaximum = connAck.getProperties().get(MessagePropertyFactory.TOPIC_ALIAS_MAXIMUM);
+      mqtt5Protocol.setOutboundTopicAliasMaximum(aliasMaximum == null ? 0 : ((TopicAliasMaximum) aliasMaximum).getTopicAliasMaximum());
+    }
+    if (mqtt5Protocol.getSession() != null) {
       Session activeSession = mqtt5Protocol.getSession();
       mqtt5Protocol.recoverOutgoingDeliveries().thenRun(() -> {
         if (mqtt5Protocol.isDeliverySessionActive(activeSession)) {
@@ -71,7 +77,6 @@ public class ConnAckListener5 extends PacketListener5 {
     String user = config.getUsername();
     String pass = config.getPassword();
 
-    ConnAck5 connAck = (ConnAck5) mqttPacket;
     if (connAck.getStatusCode() != StatusCode.SUCCESS) {
       logger.log(ServerLogMessages.MQTT5_CONNECTION_FAILED, connAck.getStatusCode());
       closeEndPoint(endPoint);
@@ -85,24 +90,16 @@ public class ConnAckListener5 extends PacketListener5 {
 
     SessionContextBuilder scb = new SessionContextBuilder(sess, new ProtocolClientConnection(protocol));
     MessageProperty receiveMaximum = connAck.getProperties().get(MessagePropertyFactory.RECEIVE_MAXIMUM);
-    scb.setReceiveMaximum(receiveMaximum == null
-        ? mqtt5Protocol.getClientReceiveMaximum()
-        : ((ReceiveMaximum) receiveMaximum).getReceiveMaximum());
+    scb.setReceiveMaximum(receiveMaximum == null ? mqtt5Protocol.getClientReceiveMaximum() : ((ReceiveMaximum) receiveMaximum).getReceiveMaximum());
     handleSessionCreation(protocol, sess, connAck, scb, endPoint, user, pass);
     return null;
   }
 
-  private void handleSessionCreation(Protocol protocol, String sessionId, ConnAck5 connAck, SessionContextBuilder scb, EndPoint endPoint, String user, String pass)
-      throws MalformedException {
+  private void handleSessionCreation(Protocol protocol, String sessionId, ConnAck5 connAck, SessionContextBuilder scb, EndPoint endPoint, String user, String pass) throws MalformedException {
     try {
       Session session = createSession((MQTT5Protocol) protocol, connAck, scb, user, pass);
       protocol.setSession(session);
-      ProtocolMessageTransformation transformation = TransformationManager.getInstance().getTransformation(
-          endPoint.getProtocol(),
-          endPoint.getName(),
-          "mqtt",
-          session.getSecurityContext().getUsername()
-      );
+      ProtocolMessageTransformation transformation = TransformationManager.getInstance().getTransformation(endPoint.getProtocol(), endPoint.getName(), "mqtt", session.getSecurityContext().getUsername());
       protocol.setProtocolMessageTransformation(transformation);
       session.login();
       ((MQTT5Protocol) protocol).recoverOutgoingDeliveries().thenRun(() -> {
@@ -121,7 +118,7 @@ public class ConnAckListener5 extends PacketListener5 {
   private Session createSession(MQTT5Protocol protocol, ConnAck5 connect, SessionContextBuilder scb, String user, String pass) throws LoginException, IOException {
     MessageProperty keepAliveProp = connect.getProperties().get(MessagePropertyFactory.SERVER_KEEPALIVE);
     int keepAlive = (int) (protocol.getKeepAlive() / 1000L);
-    if(keepAliveProp != null) {
+    if (keepAliveProp != null) {
       keepAlive = ((ServerKeepAlive) keepAliveProp).getServerKeepAlive();
     }
     protocol.setKeepAlive(keepAlive * 1000L);
@@ -129,7 +126,7 @@ public class ConnAckListener5 extends PacketListener5 {
     // Session Present describes state held by the remote broker. It must not delete the
     // local engine subscription and its queued messages when the peer loses that state.
     scb.setResetState(false);
-    scb.setSessionExpiry( protocol.getMqttConfig().getMaximumSessionExpiry());
+    scb.setSessionExpiry(protocol.getMqttConfig().getMaximumSessionExpiry());
 
     if (pass != null && !pass.isEmpty()) {
       scb.setPassword(pass.toCharArray());

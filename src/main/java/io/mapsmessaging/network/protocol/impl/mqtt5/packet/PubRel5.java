@@ -30,8 +30,7 @@ public class PubRel5 extends PublishMonitorPacket5 {
     this.packetId = packetId;
   }
 
-  public PubRel5(byte fixedHeader, long remainingLen, Packet packet)
-      throws MalformedException, EndOfBufferException {
+  public PubRel5(byte fixedHeader, long remainingLen, Packet packet) throws MalformedException, EndOfBufferException {
     super(fixedHeader, remainingLen, packet);
     if ((fixedHeader & 0xf) != 2) {
       throw new MalformedException("PubComp: Reserved bits in command byte not 0010");

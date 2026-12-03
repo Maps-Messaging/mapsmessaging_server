@@ -29,8 +29,7 @@ import io.mapsmessaging.network.protocol.impl.mqtt5.packet.PingResp5;
 public class PingRequestListener5 extends PacketListener5 {
 
   @Override
-  public MQTTPacket5 handlePacket(
-      MQTTPacket5 mqttPacket, Session session, EndPoint endPoint, Protocol protocol) {
+  public MQTTPacket5 handlePacket(MQTTPacket5 mqttPacket, Session session, EndPoint endPoint, Protocol protocol) {
     logger.log(ServerLogMessages.MQTT5_PING_RECEIVED);
     return new PingResp5();
   }

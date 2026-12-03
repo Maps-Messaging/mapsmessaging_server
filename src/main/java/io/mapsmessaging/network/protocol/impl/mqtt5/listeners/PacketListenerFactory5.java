@@ -59,9 +59,7 @@ public class PacketListenerFactory5 {
   private static class NoOpListener extends PacketListener5 {
 
     @Override
-    public MQTTPacket5 handlePacket(
-        MQTTPacket5 mqttPacket, Session session, EndPoint endPoint, Protocol protocol)
-        throws MalformedException {
+    public MQTTPacket5 handlePacket(MQTTPacket5 mqttPacket, Session session, EndPoint endPoint, Protocol protocol) throws MalformedException {
       return null;
     }
   }

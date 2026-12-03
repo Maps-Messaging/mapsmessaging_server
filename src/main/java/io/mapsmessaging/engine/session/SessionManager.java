@@ -23,10 +23,8 @@ import io.mapsmessaging.MessageDaemon;
 import io.mapsmessaging.admin.SessionManagerJMX;
 import io.mapsmessaging.dto.rest.system.Status;
 import io.mapsmessaging.dto.rest.system.SubSystemStatusDTO;
-import io.mapsmessaging.engine.destination.DestinationManager;
 import io.mapsmessaging.engine.destination.DestinationImpl;
-import io.mapsmessaging.utilities.threads.tasks.ThreadLocalContext;
-import io.mapsmessaging.utilities.threads.tasks.ThreadStateContext;
+import io.mapsmessaging.engine.destination.DestinationManager;
 import io.mapsmessaging.engine.destination.subscription.SubscriptionContext;
 import io.mapsmessaging.engine.destination.subscription.SubscriptionController;
 import io.mapsmessaging.engine.session.persistence.SessionDetails;
@@ -35,6 +33,8 @@ import io.mapsmessaging.logging.Logger;
 import io.mapsmessaging.logging.LoggerFactory;
 import io.mapsmessaging.logging.ServerLogMessages;
 import io.mapsmessaging.utilities.Agent;
+import io.mapsmessaging.utilities.threads.tasks.ThreadLocalContext;
+import io.mapsmessaging.utilities.threads.tasks.ThreadStateContext;
 import lombok.Getter;
 
 import javax.security.auth.login.LoginException;
@@ -42,8 +42,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.LongAdder;
@@ -55,15 +55,12 @@ public class SessionManager implements Agent {
   private final WillTaskManager willTaskManager;
   private final SessionManagerJMX sessionManagerJMX;
   private final PersistentSessionManager storeLookup;
-
-  @Getter
-  private SecurityManager securityManager;
-
   private final LongAdder disconnectedSessions;
   private final LongAdder connectedSessions;
   private final LongAdder expiredSessions;
-
   private final AtomicLong uniqueSessionId = new AtomicLong(0);
+  @Getter
+  private SecurityManager securityManager;
 
 
   public SessionManager(SecurityManager security, DestinationManager destinationManager, String dataPath, int pipeLineSize) {
@@ -98,11 +95,10 @@ public class SessionManager implements Agent {
     //
     for (String sessionId : storeLookup.getSessionNames()) {
       SessionDetails sessionDetails = storeLookup.getSessionDetails(sessionId);
-      if(sessionDetails.getInternalUnqueId() == 0){
+      if (sessionDetails.getInternalUnqueId() == 0) {
         sessionDetails.setInternalUnqueId(uniqueSessionId.incrementAndGet());
-      }
-      else if(sessionDetails.getInternalUnqueId() > uniqueSessionId.longValue()) {
-        uniqueSessionId.set(sessionDetails.getInternalUnqueId()+1);
+      } else if (sessionDetails.getInternalUnqueId() > uniqueSessionId.longValue()) {
+        uniqueSessionId.set(sessionDetails.getInternalUnqueId() + 1);
       }
       Map<String, SubscriptionContext> map = sessionDetails.getSubscriptionContextMap();
       if (logger.isInfoEnabled()) {
@@ -122,16 +118,13 @@ public class SessionManager implements Agent {
   public void stop() {
     ThreadStateContext context = ThreadLocalContext.get();
     Object domain = context == null ? null : context.get("domain");
-    if (DestinationImpl.SUBSCRIPTION_TASK_KEY.equals(domain)
-        || DestinationImpl.RESOURCE_TASK_KEY.equals(domain)
-        || "SessionManagerPipeLine".equals(domain)) {
+    if (DestinationImpl.SUBSCRIPTION_TASK_KEY.equals(domain) || DestinationImpl.RESOURCE_TASK_KEY.equals(domain) || "SessionManagerPipeLine".equals(domain)) {
       throw new IllegalStateException("Engine stop cannot wait for lifecycle cleanup inside a serial task scheduler");
     }
     if (logger.isInfoEnabled()) {
       logger.log(ServerLogMessages.SESSION_MANAGER_STOPPING);
     }
-    CompletableFuture<?>[] closings = Arrays.stream(sessionPipeLines)
-        .map(SessionManagerPipeLine::stopAsync).toArray(CompletableFuture[]::new);
+    CompletableFuture<?>[] closings = Arrays.stream(sessionPipeLines).map(SessionManagerPipeLine::stopAsync).toArray(CompletableFuture[]::new);
     try {
       CompletableFuture.allOf(closings).join();
     } finally {
@@ -182,12 +175,11 @@ public class SessionManager implements Agent {
   // creation and replacement of a session are serial with close, reconnect and expiry cleanup.
   //
   public SessionImpl create(SessionContext sessionContext) throws LoginException {
-    if(sessionContext.getInternalSessionId() == 0){
+    if (sessionContext.getInternalSessionId() == 0) {
       sessionContext.setInternalSessionId(uniqueSessionId.incrementAndGet());
-    }
-    else{
-      if(uniqueSessionId.get() < sessionContext.getInternalSessionId()){
-        uniqueSessionId.set(sessionContext.getInternalSessionId()+1);
+    } else {
+      if (uniqueSessionId.get() < sessionContext.getInternalSessionId()) {
+        uniqueSessionId.set(sessionContext.getInternalSessionId() + 1);
       }
     }
     logger.log(ServerLogMessages.SESSION_MANAGER_CREATE, sessionContext.toString());
@@ -202,7 +194,10 @@ public class SessionManager implements Agent {
     logger.log(ServerLogMessages.SESSION_MANAGER_CLOSE, sessionImpl.getName());
     sessionPipeLines[getPipeLineIndex(sessionImpl.getName())].close(sessionImpl, clearWillTask);
   }
-  /** Asynchronous lifecycle operations are ordered by session identity, not by blocking the queue. */
+
+  /**
+   * Asynchronous lifecycle operations are ordered by session identity, not by blocking the queue.
+   */
   public CompletableFuture<SessionImpl> createAsync(SessionContext context) {
     if (context.getInternalSessionId() == 0) {
       context.setInternalSessionId(uniqueSessionId.incrementAndGet());
@@ -271,7 +266,7 @@ public class SessionManager implements Agent {
     status.setComment("");
     status.setStatus(Status.OK);
 
-    if(sessionPipeLines.length == 0) {
+    if (sessionPipeLines.length == 0) {
       status.setStatus(Status.ERROR);
       status.setComment("No Pipelines defined!!");
     }

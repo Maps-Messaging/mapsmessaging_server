@@ -59,6 +59,13 @@ public class SecurityManager implements Agent {
     MapsSecurityProvider.register();
   }
 
+  static String resolveUsername(String username, boolean allowAnonymous) {
+    if ((username == null || username.isEmpty()) && allowAnonymous) {
+      return "anonymous";
+    }
+    return username;
+  }
+
   public SecurityContext getSecurityContext(SessionContext sessionContext) throws LoginException {
     String username = sessionContext.getUsername();
     char[] passCode = sessionContext.getPassword();
@@ -66,11 +73,10 @@ public class SecurityManager implements Agent {
     String defined = getAuthenticationName(clientConnection);
     Principal endPointPrincipal = clientConnection.getPrincipal();
     SecurityContext context;
-    if(sessionContext.isAuthorized()){
+    if (sessionContext.isAuthorized()) {
       username = sessionContext.getUsername();
       context = new SaslSecurityContext(username, endPointPrincipal);
-    }
-    else if (defined != null) {
+    } else if (defined != null) {
       username = resolveUsername(username, AuthManager.getInstance().getConfig().isAllowAnonymous());
       if (AuthManager.getInstance().isAuthenticationEnabled()) {
         String ip = sessionContext.getClientConnection().getRemoteIp();
@@ -81,19 +87,11 @@ public class SecurityManager implements Agent {
       } else {
         context = new AnonymousSecurityContext(endPointPrincipal);
       }
-    }
-    else {
+    } else {
       context = new AnonymousSecurityContext(endPointPrincipal);
     }
     logger.log(SECURITY_MANAGER_SECURITY_CONTEXT, context.getSubject());
     return context;
-  }
-
-  static String resolveUsername(String username, boolean allowAnonymous) {
-    if ((username == null || username.isEmpty()) && allowAnonymous) {
-      return "anonymous";
-    }
-    return username;
   }
 
   public LoginContext getLoginContext(String definedAuth, String username, char[] passCode, Principal endPointPrincipal, AuthContext context) throws LoginException {
@@ -125,35 +123,6 @@ public class SecurityManager implements Agent {
     // No Action required
   }
 
-  private static class LocalCallbackHandler implements CallbackHandler {
-
-    private final String username;
-    private final char[] password;
-    private final Principal endPointPrincipal;
-    private final AuthContext context;
-
-    LocalCallbackHandler(String username, char[] password, Principal endPointPrincipal, AuthContext context) {
-      this.username = username;
-      this.password = password;
-      this.endPointPrincipal = endPointPrincipal;
-      this.context = context;
-    }
-
-    public void handle(Callback[] callbacks) {
-      for (Callback callback : callbacks) {
-        if (callback instanceof NameCallback nameCallback) {
-          nameCallback.setName(username);
-        } else if (callback instanceof PasswordCallback passwordCallback) {
-          passwordCallback.setPassword(password);
-        } else if (callback instanceof PrincipalCallback principalCallback) {
-          principalCallback.setPrincipal(endPointPrincipal);
-        } else if( callback instanceof AuthContextCallback authContextCallback){
-          authContextCallback.setAuthContext(context);
-        }
-      }
-    }
-  }
-
   @Override
   public SubSystemStatusDTO getStatus() {
     SubSystemStatusDTO status = new SubSystemStatusDTO();
@@ -162,5 +131,22 @@ public class SecurityManager implements Agent {
     status.setStatus(Status.OK);
     return status;
   }
+
+  private record LocalCallbackHandler(String username, char[] password, Principal endPointPrincipal, AuthContext context) implements CallbackHandler {
+
+    public void handle(Callback[] callbacks) {
+        for (Callback callback : callbacks) {
+          if (callback instanceof NameCallback nameCallback) {
+            nameCallback.setName(username);
+          } else if (callback instanceof PasswordCallback passwordCallback) {
+            passwordCallback.setPassword(password);
+          } else if (callback instanceof PrincipalCallback principalCallback) {
+            principalCallback.setPrincipal(endPointPrincipal);
+          } else if (callback instanceof AuthContextCallback authContextCallback) {
+            authContextCallback.setAuthContext(context);
+          }
+        }
+      }
+    }
 
 }

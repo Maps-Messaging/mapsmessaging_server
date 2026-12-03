@@ -30,7 +30,8 @@ import java.util.List;
 /**
  * http://docs.oasis-open.org/mqtt/mqtt/v3.1.1/os/mqtt-v3.1.1-os.html#_Toc398718063
  */
-@java.lang.SuppressWarnings("common-java:DuplicatedBlocks") // MQTT 3/4 and MQTT5 share a lot in common, however, the changes don't make it easy to extend.
+@java.lang.SuppressWarnings("common-java:DuplicatedBlocks")
+// MQTT 3/4 and MQTT5 share a lot in common, however, the changes don't make it easy to extend.
 @Getter
 public class Subscribe extends MQTTPacket {
 
@@ -75,10 +76,7 @@ public class Subscribe extends MQTTPacket {
     StringBuilder sb = new StringBuilder();
     sb.append("MQTT Subscribe[");
     for (SubscriptionInfo info : subscriptionList) {
-      sb.append(" TopicName:")
-          .append(info.getTopicName())
-          .append(" QoS:")
-          .append(info.getQualityOfService());
+      sb.append(" TopicName:").append(info.getTopicName()).append(" QoS:").append(info.getQualityOfService());
     }
 
     sb.append("]");

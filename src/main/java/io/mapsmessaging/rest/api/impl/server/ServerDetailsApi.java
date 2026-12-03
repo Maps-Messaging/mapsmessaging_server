@@ -79,7 +79,7 @@ public class ServerDetailsApi extends ServerBaseRestApi {
   @Produces(MediaType.APPLICATION_JSON)
   @Operation(
       summary = "Get server statistics",
-      description = "Retrieves server usage statistics, including metrics such as CPU usage, memory usage, and active connections. Uses caching for improved performance.",
+      description = "Retrieves current server messaging and network statistics. Each request returns a fresh snapshot without using the REST cache.",
       responses = {
           @ApiResponse(
               responseCode = "200",
@@ -95,14 +95,6 @@ public class ServerDetailsApi extends ServerBaseRestApi {
   public ServerStatisticsDTO getStats() {
     hasAccess(RESOURCE);
 
-    CacheKey cacheKey = new CacheKey(uriInfo.getPath(), "serverStats");
-    ServerStatisticsDTO cachedResponse = getFromCache(cacheKey, ServerStatisticsDTO.class);
-    if (cachedResponse != null) {
-      return cachedResponse;
-    }
-
-    ServerStatisticsDTO responseBody = ServerStatisticsHelper.create();
-    putToCache(cacheKey, responseBody);
-    return responseBody;
+    return ServerStatisticsHelper.create();
   }
 }

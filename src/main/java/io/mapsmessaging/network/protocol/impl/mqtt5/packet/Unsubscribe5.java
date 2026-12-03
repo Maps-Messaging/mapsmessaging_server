@@ -36,7 +36,7 @@ public class Unsubscribe5 extends MQTTPacket5 {
   @Setter
   private int messageId;
 
-  public Unsubscribe5(List<String> list){
+  public Unsubscribe5(List<String> list) {
     super(MQTTPacket.UNSUBSCRIBE);
     unsubscribeList = list;
   }
@@ -44,12 +44,10 @@ public class Unsubscribe5 extends MQTTPacket5 {
 
   // Between MQTT 3/4 and 5 there is duplicate code base, yes this is by design
   @java.lang.SuppressWarnings("common-java:DuplicatedBlocks")
-  public Unsubscribe5(byte fixedHeader, long remainingLen, Packet packet)
-      throws MalformedException, EndOfBufferException {
+  public Unsubscribe5(byte fixedHeader, long remainingLen, Packet packet) throws MalformedException, EndOfBufferException {
     super(MQTTPacket.UNSUBSCRIBE);
     if ((fixedHeader & 0xf) != 2) {
-      throw new MalformedException(
-          "Unsubscribe Fixed Header bits 3,2,1,0 must be set as 0,0,1,0  as per the specification :[MQTT-3.10.1-1]");
+      throw new MalformedException("Unsubscribe Fixed Header bits 3,2,1,0 must be set as 0,0,1,0  as per the specification :[MQTT-3.10.1-1]");
     }
     messageId = readShort(packet);
     long position = loadProperties(packet) + 2;

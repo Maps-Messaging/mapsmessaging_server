@@ -23,8 +23,8 @@ import io.mapsmessaging.logging.Logger;
 import io.mapsmessaging.logging.LoggerFactory;
 import io.mapsmessaging.logging.ServerLogMessages;
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.TopicAlias;
-
 import io.mapsmessaging.storage.alias.TopicAliasRegistry;
+
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.Map;
@@ -34,28 +34,28 @@ public class TopicAliasMapping {
   private final Logger logger;
 
   private final String aliasName;
-  private TopicAliasRegistry registry;
   private final Map<String, TopicAlias> originalProperties = new HashMap<>();
-
+  private TopicAliasRegistry registry;
   private int aliasMaximum;
 
   public TopicAliasMapping(String name) {
     logger = LoggerFactory.getLogger(TopicAliasMapping.class);
     this.aliasName = name;
-    aliasMaximum = DefaultConstants.SERVER_RECEIVE_MAXIMUM;
+    aliasMaximum = 0;
     registry = new TopicAliasRegistry(Math.clamp(aliasMaximum, 1, 65535));
   }
 
   public synchronized int size() {
-    try { return registry.size(); }
-    catch (IOException e) { throw new IllegalStateException("MQTT 5 alias registry unavailable", e); }
+    try {
+      return registry.size();
+    } catch (IOException e) {
+      throw new IllegalStateException("MQTT 5 alias registry unavailable", e);
+    }
   }
 
   public synchronized boolean add(String name, TopicAlias topicAlias) {
-    if (topicAlias == null || topicAlias.getTopicAlias() < 1
-        || topicAlias.getTopicAlias() > aliasMaximum) {
-      logger.log(ServerLogMessages.MQTT5_TOPIC_ALIAS_INVALID_VALUE,
-          topicAlias == null ? 0 : topicAlias.getTopicAlias());
+    if (topicAlias == null || topicAlias.getTopicAlias() < 1 || topicAlias.getTopicAlias() > aliasMaximum) {
+      logger.log(ServerLogMessages.MQTT5_TOPIC_ALIAS_INVALID_VALUE, topicAlias == null ? 0 : topicAlias.getTopicAlias());
       return false;
     }
     try {
@@ -66,7 +66,8 @@ public class TopicAliasMapping {
       }
       String displaced = registry.topic(topicAlias.getTopicAlias());
       registry.rebind(topicAlias.getTopicAlias(), name);
-      if (displaced != null && !displaced.equals(name)) originalProperties.remove(displaced);
+      if (displaced != null && !displaced.equals(name))
+        originalProperties.remove(displaced);
       originalProperties.put(name, topicAlias);
       return true;
     } catch (IOException invalid) {
@@ -76,23 +77,34 @@ public class TopicAliasMapping {
   }
 
   public synchronized String find(int aliasId) {
-    try { return registry.topic(aliasId); }
-    catch (IOException e) { throw new IllegalStateException("MQTT 5 alias registry unavailable", e); }
+    try {
+      return registry.topic(aliasId);
+    } catch (IOException e) {
+      throw new IllegalStateException("MQTT 5 alias registry unavailable", e);
+    }
   }
 
   public synchronized TopicAlias find(String name) {
     try {
       Integer id = registry.alias(name);
       return id == null ? null : originalProperties.computeIfAbsent(name, ignored -> new TopicAlias(id));
-    } catch (IOException e) { throw new IllegalStateException("MQTT 5 alias registry unavailable", e); }
+    } catch (IOException e) {
+      throw new IllegalStateException("MQTT 5 alias registry unavailable", e);
+    }
   }
 
   public synchronized void clearAll() {
-    try { registry.clear(); originalProperties.clear(); }
-    catch (IOException e) { throw new IllegalStateException("MQTT 5 alias registry unavailable", e); }
+    try {
+      registry.clear();
+      originalProperties.clear();
+    } catch (IOException e) {
+      throw new IllegalStateException("MQTT 5 alias registry unavailable", e);
+    }
   }
 
-  public synchronized int getMaximum() { return aliasMaximum; }
+  public synchronized int getMaximum() {
+    return aliasMaximum;
+  }
 
   public synchronized void setMaximum(int requested) {
     if (requested >= 0 && requested <= DefaultConstants.SERVER_TOPIC_ALIAS_MAX) {

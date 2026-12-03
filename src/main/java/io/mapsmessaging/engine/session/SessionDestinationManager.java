@@ -41,8 +41,8 @@ import java.util.concurrent.CompletableFuture;
  */
 public class SessionDestinationManager implements DestinationFactory {
 
-  private SessionTenantConfig sessionTenantConfig = new SessionTenantConfig("", null);
   private final DestinationManager manager;
+  private SessionTenantConfig sessionTenantConfig = new SessionTenantConfig("", null);
 
   /**
    * Constructor for SessionDestinationManager class.
@@ -63,8 +63,7 @@ public class SessionDestinationManager implements DestinationFactory {
    *
    * @param destinationName the destination name for which the namespace needs to be calculated
    * @return the calculated namespace
-   */
-  public String calculateNamespace(String destinationName) {
+   */ public String calculateNamespace(String destinationName) {
     return sessionTenantConfig.calculateDestinationName(destinationName);
   }
 
@@ -77,15 +76,14 @@ public class SessionDestinationManager implements DestinationFactory {
    *
    * @param fqn the fully qualified name for which the original namespace needs to be calculated
    * @return the calculated original namespace
-   */
-  public String calculateOriginalNamespace(String fqn) {
+   */ public String calculateOriginalNamespace(String fqn) {
     return sessionTenantConfig.calculateOriginalName(fqn);
   }
 
 
   /**
    * Sets the session tenant configuration.
-   *
+   * <p>
    * This method sets the session tenant configuration for the SessionDestinationManager.
    * It takes a SessionTenantConfig object as a parameter and assigns it to the sessionTenantConfig field.
    *
@@ -101,8 +99,7 @@ public class SessionDestinationManager implements DestinationFactory {
    *
    * @param name the name of the destination to find
    * @return a CompletableFuture that resolves to the found DestinationImpl object
-   */
-  public CompletableFuture<DestinationImpl> find(String name) {
+   */ public CompletableFuture<DestinationImpl> find(String name) {
     return manager.find(name);
   }
 
@@ -113,8 +110,7 @@ public class SessionDestinationManager implements DestinationFactory {
    * @param name the name of the destination
    * @return a CompletableFuture that resolves to the created or found DestinationImpl object
    * @throws IOException if an I/O error occurs
-   */
-  public CompletableFuture<DestinationImpl> findOrCreate(String name, DestinationAuthorisationCheck authCheck) throws IOException {
+   */ public CompletableFuture<DestinationImpl> findOrCreate(String name, DestinationAuthorisationCheck authCheck) throws IOException {
     return manager.findOrCreate(name, authCheck);
   }
 
@@ -126,8 +122,7 @@ public class SessionDestinationManager implements DestinationFactory {
    * @param destinationType  the type of the destination
    * @return                 a CompletableFuture that resolves to the created or found DestinationImpl object
    * @throws IOException     if an I/O error occurs while finding or creating the destination
-   */
-  public CompletableFuture<DestinationImpl> findOrCreate(String name, DestinationType destinationType, DestinationAuthorisationCheck authCheck) throws IOException {
+   */ public CompletableFuture<DestinationImpl> findOrCreate(String name, DestinationType destinationType, DestinationAuthorisationCheck authCheck) throws IOException {
     return manager.findOrCreate(name, destinationType, authCheck);
   }
 
@@ -139,8 +134,7 @@ public class SessionDestinationManager implements DestinationFactory {
    * @param destinationType The type of the destination.
    * @return A CompletableFuture that completes with the created destination.
    * @throws IOException If an I/O error occurs.
-   */
-  public CompletableFuture<DestinationImpl> create(@NonNull @NotNull String name, @NonNull @NotNull DestinationType destinationType, DestinationAuthorisationCheck authCheck) throws IOException {
+   */ public CompletableFuture<DestinationImpl> create(@NonNull @NotNull String name, @NonNull @NotNull DestinationType destinationType, DestinationAuthorisationCheck authCheck) throws IOException {
     return manager.create(name, destinationType, authCheck);
   }
 
@@ -150,8 +144,7 @@ public class SessionDestinationManager implements DestinationFactory {
    *
    * @param destinationImpl The destination implementation to be deleted.
    * @return A CompletableFuture representing the asynchronous operation of deleting the destination implementation.
-   */
-  public CompletableFuture<DestinationImpl> delete(DestinationImpl destinationImpl) {
+   */ public CompletableFuture<DestinationImpl> delete(DestinationImpl destinationImpl) {
     return manager.delete(destinationImpl);
   }
 
@@ -161,8 +154,7 @@ public class SessionDestinationManager implements DestinationFactory {
    *
    * @param filter The DestinationFilter used to filter the DestinationImpl objects.
    * @return A map of DestinationImpl objects that match the provided filter.
-   */
-  public Map<String, DestinationImpl> get(DestinationFilter filter) {
+   */ public Map<String, DestinationImpl> get(DestinationFilter filter) {
     return manager.get(filter);
   }
 
@@ -171,8 +163,7 @@ public class SessionDestinationManager implements DestinationFactory {
    * Adds a listener to the DestinationManager.
    *
    * @param listener the DestinationManagerListener to be added
-   */
-  public void addListener(DestinationManagerListener listener) {
+   */ public void addListener(DestinationManagerListener listener) {
     manager.addListener(listener);
   }
 
@@ -181,13 +172,12 @@ public class SessionDestinationManager implements DestinationFactory {
    * Removes a listener from the DestinationManager.
    *
    * @param listener the DestinationManagerListener to be removed
-   */
-  public boolean removeListener(DestinationManagerListener listener) {
+   */ public boolean removeListener(DestinationManagerListener listener) {
     return manager.removeListener(listener);
   }
 
 
-  public List<DestinationInfo> getAllDestinations(){
+  public List<DestinationInfo> getAllDestinations() {
     return manager.getAllInfo();
   }
 

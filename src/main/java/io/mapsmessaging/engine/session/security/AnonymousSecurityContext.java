@@ -30,6 +30,7 @@ public class AnonymousSecurityContext extends SecurityContext {
   final Logger logger = LoggerFactory.getLogger(AnonymousSecurityContext.class);
 
   private final Principal endPointPrincipal;
+
   public AnonymousSecurityContext(Principal endPointPrincipal) {
     super("anonymous");
     this.endPointPrincipal = endPointPrincipal;

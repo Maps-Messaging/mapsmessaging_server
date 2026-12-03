@@ -73,7 +73,7 @@ public class ConnectListener extends BaseConnectionListener {
     boolean strict = checkStrict(connect, protocol);
 
     String sessionId = connect.getSessionId();
-    if(sessionId.contains("?Transformation=")){
+    if (sessionId.contains("?Transformation=")) {
       String transformation = sessionId.split("\\?Transformation=")[1];
       sessionId = sessionId.split("\\?Transformation=")[0];
       protocol.setProtocolMessageTransformation(TransformationManager.getInstance().getTransformation(transformation));
@@ -82,7 +82,7 @@ public class ConnectListener extends BaseConnectionListener {
       connAck.setResponseCode(ConnAck.IDENTIFIER_REJECTED);
     } else {
       try {
-        ((MQTTProtocol) protocol).suspendReadUntilEstablished();
+        protocol.suspendReadUntilEstablished();
         createSession(sessionId, connect, connAck, endPoint, (MQTTProtocol) protocol);
       } catch (IOException failure) {
         handleSessionException(connAck, protocol);
@@ -109,7 +109,7 @@ public class ConnectListener extends BaseConnectionListener {
           setupConnAck(session, connAck, protocol);
           protocol.sendFrame(connAck);
           protocol.establishmentComplete();
-          if(connAck.getCallback() != null) {
+          if (connAck.getCallback() != null) {
             connAck.getCallback().run();
           }
         } catch (IOException | java.io.UncheckedIOException e) {
@@ -125,7 +125,8 @@ public class ConnectListener extends BaseConnectionListener {
     connAck.setRestoredFlag(session.isRestored());
     connAck.setCallback(() -> {
       protocol.recoverOutgoingDeliveries().thenRun(() -> {
-        if (protocol.isDeliverySessionActive(session)) session.resumeState();
+        if (protocol.isDeliverySessionActive(session))
+          session.resumeState();
       });
     });
   }
@@ -156,7 +157,7 @@ public class ConnectListener extends BaseConnectionListener {
     if (connect.getProtocolLevel() == 3) {
       strict = true; // For MQTT 3.1 it must be strict to adhere to the standard
     } else {
-      strict =((MQTTProtocol)protocol).getMqttConfig().isStrictClientId();
+      strict = ((MQTTProtocol) protocol).getMqttConfig().isStrictClientId();
     }
     return strict;
   }

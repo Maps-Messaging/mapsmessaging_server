@@ -53,12 +53,9 @@ public class ConnectListener5 extends PacketListener5 {
     rejectSecondConnect(shouldBeNull, protocol);
     Connect5 connect = (Connect5) mqttPacket;
     ConnAck5 connAck = new ConnAck5();
-    AuthenticationMethod requestedMethod = (AuthenticationMethod) connect.getProperties()
-        .get(MessagePropertyFactory.AUTHENTICATION_METHOD);
+    AuthenticationMethod requestedMethod = (AuthenticationMethod) connect.getProperties().get(MessagePropertyFactory.AUTHENTICATION_METHOD);
     AuthenticationContext configuredAuthentication = ((MQTT5Protocol) protocol).getAuthenticationContext();
-    if (requestedMethod != null
-        && (configuredAuthentication == null
-            || !configuredAuthentication.getAuthMethod().equals(requestedMethod.getAuthenticationMethod()))) {
+    if (requestedMethod != null && (configuredAuthentication == null || !configuredAuthentication.getAuthMethod().equals(requestedMethod.getAuthenticationMethod()))) {
       // MQTT-4.12.0-1: an unsupported enhanced authentication method cannot
       // fall through into ordinary username/password session establishment.
       connAck.setStatusCode(StatusCode.BAD_AUTHENTICATION_METHOD);
@@ -71,7 +68,7 @@ public class ConnectListener5 extends PacketListener5 {
       sessionId = UuidGenerator.getInstance().generate().toString();
       connAck.add(new AssignedClientIdentifier(sessionId));
     }
-    if(sessionId.contains("?Transformation=")){
+    if (sessionId.contains("?Transformation=")) {
       String transformation = sessionId.split("\\?Transformation=")[1];
       sessionId = sessionId.split("\\?Transformation=")[0];
       protocol.setProtocolMessageTransformation(TransformationManager.getInstance().getTransformation(transformation));
@@ -120,19 +117,18 @@ public class ConnectListener5 extends PacketListener5 {
     });
   }
 
-  private void handleSessionCreation(Protocol protocol, String sessionId, Connect5 connect, ConnAck5 connAck, SessionContextBuilder scb, EndPoint endPoint)
-      throws MalformedException {
+  private void handleSessionCreation(Protocol protocol, String sessionId, Connect5 connect, ConnAck5 connAck, SessionContextBuilder scb, EndPoint endPoint) throws MalformedException {
     handleSessionCreation(protocol, sessionId, connect, connAck, scb, endPoint, false);
   }
 
-  private void handleSessionCreation(Protocol protocol, String sessionId, Connect5 connect, ConnAck5 connAck, SessionContextBuilder scb,
-      EndPoint endPoint, boolean sendResponseInfo) throws MalformedException {
+  private void handleSessionCreation(Protocol protocol, String sessionId, Connect5 connect, ConnAck5 connAck, SessionContextBuilder scb, EndPoint endPoint, boolean sendResponseInfo) throws MalformedException {
     MQTT5Protocol mqtt = (MQTT5Protocol) protocol;
     try {
       mqtt.suspendReadUntilEstablished();
       createSession(mqtt, sessionId, connect, scb).whenComplete((session, failure) -> {
         if (endPoint.isClosed()) {
-          if (session != null) SessionManager.getInstance().closeAsync(session, false);
+          if (session != null)
+            SessionManager.getInstance().closeAsync(session, false);
           return;
         }
         if (failure != null || session == null) {
@@ -153,8 +149,7 @@ public class ConnectListener5 extends PacketListener5 {
         } else {
           try {
             mqtt.setSession(session);
-            ProtocolMessageTransformation transformation = TransformationManager.getInstance().getTransformation(
-                endPoint.getProtocol(), endPoint.getName(), "mqtt", session.getSecurityContext().getUsername());
+            ProtocolMessageTransformation transformation = TransformationManager.getInstance().getTransformation(endPoint.getProtocol(), endPoint.getName(), "mqtt", session.getSecurityContext().getUsername());
             protocol.setProtocolMessageTransformation(transformation);
             login(session, connAck, mqtt);
           } catch (IOException failureDuringLogin) {
@@ -172,15 +167,32 @@ public class ConnectListener5 extends PacketListener5 {
         if (sendResponseInfo) {
           connAck.add(new ResponseInformation(connAck.getStatusCode().getDescription()));
         }
+        fitServerReference(connect, connAck);
         mqtt.sendConnectAck(connAck);
-        if (connAck.getStatusCode() == StatusCode.SUCCESS) mqtt.establishmentComplete();
+        if (connAck.getStatusCode() == StatusCode.SUCCESS)
+          mqtt.establishmentComplete();
       });
     } catch (IOException | RuntimeException failure) {
       logger.log(ServerLogMessages.MQTT5_FAILED_CONSTRUCTION, failure, sessionId);
       connAck.setStatusCode(StatusCode.TOPIC_NAME_INVALID);
       closeAfterAcknowledgement(mqtt, connAck, endPoint);
-      if (sendResponseInfo) connAck.add(new ResponseInformation(connAck.getStatusCode().getDescription()));
+      if (sendResponseInfo)
+        connAck.add(new ResponseInformation(connAck.getStatusCode().getDescription()));
+      fitServerReference(connect, connAck);
       mqtt.sendConnectAck(connAck);
+    }
+  }
+
+  private void fitServerReference(Connect5 connect, ConnAck5 connAck) {
+    MaximumPacketSize maximum = (MaximumPacketSize) connect.getProperties().get(MessagePropertyFactory.MAXIMUM_PACKET_SIZE);
+    if (maximum == null || connAck.getProperties().get(MessagePropertyFactory.SERVER_REFERENCE) == null) {
+      return;
+    }
+    int propertiesSize = connAck.propertiesSize();
+    int remainingLength = 2 + connAck.lengthSize(propertiesSize) + propertiesSize;
+    long packetSize = 1L + connAck.lengthSize(remainingLength) + remainingLength;
+    if (packetSize > maximum.getMaximumPacketSize()) {
+      connAck.getProperties().remove(MessagePropertyFactory.SERVER_REFERENCE);
     }
   }
 
@@ -188,20 +200,8 @@ public class ConnectListener5 extends PacketListener5 {
     session.login();
     connAck.setStatusCode(StatusCode.SUCCESS);
     connAck.setRestoredFlag(session.isRestored());
-    connAck.add(
-            new ServerReference(
-                "Build Date:"
-                    + BuildInfo.getBuildDate()
-                    + " BuildVersion:"
-                    + BuildInfo.getBuildVersion()))
-        .add(new RetainAvailable(true))
-        .add(new SubscriptionIdentifiersAvailable(true))
-        .add(new WildcardSubscriptionsAvailable(true))
-        .add(new SharedSubscriptionsAvailable(true))
-        .add(new ServerKeepAlive(((int) protocol.getTimeOut() / 1000)))
-        .add(new ReceiveMaximum(protocol.getServerReceiveMaximum()))
-        .add(new TopicAliasMaximum(protocol.getClientTopicAliasMapping().getMaximum()));
-    if(protocol.getAuthenticationContext() != null && protocol.getAuthenticationContext().getAuthenticationMethod() != null){
+    connAck.add(new ServerReference("Build Date:" + BuildInfo.getBuildDate() + " BuildVersion:" + BuildInfo.getBuildVersion())).add(new RetainAvailable(true)).add(new SubscriptionIdentifiersAvailable(true)).add(new WildcardSubscriptionsAvailable(true)).add(new SharedSubscriptionsAvailable(true)).add(new ServerKeepAlive(((int) protocol.getTimeOut() / 1000))).add(new ReceiveMaximum(protocol.getServerReceiveMaximum())).add(new TopicAliasMaximum(protocol.getClientTopicAliasMapping().getMaximum()));
+    if (protocol.getAuthenticationContext() != null && protocol.getAuthenticationContext().getAuthenticationMethod() != null) {
       String auth = protocol.getAuthenticationContext().getAuthenticationMethod().getAuthenticationMethod();
       connAck.add(new AuthenticationMethod(auth));
       byte[] finalData = protocol.getAuthenticationContext().getFinalAuthenticationData();
@@ -211,7 +211,8 @@ public class ConnectListener5 extends PacketListener5 {
     }
     connAck.setCallback(() -> {
       protocol.recoverOutgoingDeliveries().thenRun(() -> {
-        if (protocol.isDeliverySessionActive(session)) session.resumeState();
+        if (protocol.isDeliverySessionActive(session))
+          session.resumeState();
       });
     });
   }
@@ -230,16 +231,7 @@ public class ConnectListener5 extends PacketListener5 {
     }
 
     if (connect.isWillFlag()) {
-      Message message =
-          PublishListener5.createMessage(
-              sessionId,
-              connect.getWillProperties().values(),
-              DefaultConstants.PRIORITY,
-              connect.isWillRetain(),
-              connect.getWillMsg(),
-              connect.getWillQOS(),
-              protocol.getProtocolMessageTransformation(),
-              protocol);
+      Message message = PublishListener5.createMessage(sessionId, connect.getWillProperties().values(), DefaultConstants.PRIORITY, connect.isWillRetain(), connect.getWillMsg(), connect.getWillQOS(), protocol.getProtocolMessageTransformation(), protocol);
       scb.setWillMessage(message).setWillTopic(connect.getWillTopic());
     }
 
@@ -253,11 +245,10 @@ public class ConnectListener5 extends PacketListener5 {
       logger.log(ServerLogMessages.MQTT5_DUPLICATE_PROPERTIES_DETECTED, duplicateReport);
     }
     AuthenticationContext context = protocol.getAuthenticationContext();
-    if(context != null && context.isComplete() && context.getUsername() != null){
+    if (context != null && context.isComplete() && context.getUsername() != null) {
       scb.setUsername(context.getUsername());
       scb.isAuthorized(true);
-    }
-    else{
+    } else {
       scb.isAuthorized(false);
     }
     return SessionManager.getInstance().createAsync(scb.build(), protocol);
@@ -265,6 +256,7 @@ public class ConnectListener5 extends PacketListener5 {
 
   private boolean parseProperties(MQTT5Protocol protocol, Connect5 connect, SessionContextBuilder scb) {
     boolean sendResponseInfo = false;
+    int topicAliasMaximum = 0;
     scb.setSessionExpiry(DefaultConstants.SESSION_TIME_OUT);
     scb.setReceiveMaximum(DefaultConstants.CLIENT_RECEIVE_MAXIMUM);
     scb.setPersistentSession(DefaultConstants.SESSION_TIME_OUT != 0);
@@ -284,7 +276,7 @@ public class ConnectListener5 extends PacketListener5 {
           break;
 
         case MessagePropertyFactory.TOPIC_ALIAS_MAXIMUM:
-          protocol.getServerTopicAliasMapping().setMaximum(((TopicAliasMaximum) property).getTopicAliasMaximum());
+          topicAliasMaximum = ((TopicAliasMaximum) property).getTopicAliasMaximum();
           break;
 
         case MessagePropertyFactory.REQUEST_RESPONSE_INFORMATION:
@@ -303,6 +295,7 @@ public class ConnectListener5 extends PacketListener5 {
           logger.log(ServerLogMessages.MQTT5_UNHANDLED_PROPERTY, property.toString());
       }
     }
+    protocol.setOutboundTopicAliasMaximum(topicAliasMaximum);
     return sendResponseInfo;
   }
 }

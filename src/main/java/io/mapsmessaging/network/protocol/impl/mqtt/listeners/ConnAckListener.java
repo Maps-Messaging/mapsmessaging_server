@@ -40,8 +40,8 @@ public class ConnAckListener extends BaseConnectionListener {
   @Override
   public MQTTPacket handlePacket(MQTTPacket mqttPacket, Session session, EndPoint endPoint, Protocol protocol) throws MalformedException {
 
-    MQTTProtocol  mqttProtocol = (MQTTProtocol)protocol;
-    if(mqttProtocol.getSession() != null){
+    MQTTProtocol mqttProtocol = (MQTTProtocol) protocol;
+    if (mqttProtocol.getSession() != null) {
       Session activeSession = mqttProtocol.getSession();
       mqttProtocol.recoverOutgoingDeliveries().thenRun(() -> {
         if (mqttProtocol.isDeliverySessionActive(activeSession)) {

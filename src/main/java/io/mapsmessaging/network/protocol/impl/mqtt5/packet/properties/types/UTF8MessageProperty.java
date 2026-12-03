@@ -19,12 +19,12 @@
 
 package io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.types;
 
-import java.nio.charset.StandardCharsets;
-
 import io.mapsmessaging.network.io.Packet;
 import io.mapsmessaging.network.protocol.impl.mqtt.packet.MQTTPacket;
 import io.mapsmessaging.network.protocol.impl.mqtt.packet.MalformedException;
 import io.mapsmessaging.network.protocol.impl.mqtt5.packet.properties.MessageProperty;
+
+import java.nio.charset.StandardCharsets;
 
 public abstract class UTF8MessageProperty extends MessageProperty {
 

@@ -22,13 +22,16 @@ package io.mapsmessaging.network.protocol.impl.mqtt;
 import io.mapsmessaging.logging.Logger;
 import io.mapsmessaging.logging.LoggerFactory;
 import io.mapsmessaging.logging.ServerLogMessages;
+
 import java.io.IOException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
-/** Tracks the broker's result for every remote subscription in one connection attempt. */
+/**
+ * Tracks the broker's result for every remote subscription in one connection attempt.
+ */
 public class RemoteSubscriptionTracker {
   private static final Logger logger = LoggerFactory.getLogger(RemoteSubscriptionTracker.class);
   private final PacketIdManager packetIds;

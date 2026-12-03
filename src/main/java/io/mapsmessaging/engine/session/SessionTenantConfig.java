@@ -27,14 +27,14 @@ import java.util.List;
 
 /**
  * Represents a session tenant configuration.
- *
+ * <p>
  * This class is responsible for managing the configuration properties of a session tenant.
  * It provides methods to calculate the original and destination names based on the tenant path.
  * The tenant path is used to prepend or remove the path from the names.
- *
+ * <p>
  * The configuration properties are stored in a global list, which is a tree structure.
  * The global list is populated with the configuration properties provided during initialization.
- *
+ * <p>
  * This class also provides a method to check if a given destination name is a global common path used by all users.
  *
  * @author Matthew Buckton
@@ -49,8 +49,8 @@ public class SessionTenantConfig {
   /**
    * Constructor for SessionTenantConfig class.
    *
-   * @param tenantPath            the path of the tenant
-   * @param globalConfiguration   the list of global configuration properties
+   * @param tenantPath          the path of the tenant
+   * @param globalConfiguration the list of global configuration properties
    */
   public SessionTenantConfig(String tenantPath, List<TenantConfigDTO> globalConfiguration) {
     if (tenantPath.equals("/")) {
@@ -70,7 +70,7 @@ public class SessionTenantConfig {
 
   /**
    * Calculates the original name based on the fully qualified name (FQN).
-   *
+   * <p>
    * If the FQN starts with "$SYS" or is a global common path used by all users, the original name is the same as the FQN.
    * Otherwise, the original name is obtained by removing the tenant path from the FQN.
    * If the original name starts with an underscore, it is replaced with a forward slash ("/").
@@ -90,9 +90,10 @@ public class SessionTenantConfig {
   }
 
   // Prepends the tenant path to the destination name
+
   /**
    * Calculates the destination name based on the given destination name.
-   *
+   * <p>
    * If the destination name starts with "$SYS" or is a global common path used by all users, the destination name remains unchanged.
    * Otherwise, the tenant path is prepended to the destination name.
    * If the tenant path is not empty and the destination name starts with "/", the first character is replaced with an underscore ("_").
@@ -113,7 +114,7 @@ public class SessionTenantConfig {
 
   /**
    * Checks if the given destination name is a global common path used by all users.
-   *
+   * <p>
    * This method iterates through the global list of configuration properties and checks if the destination name starts with any of the global paths.
    * If a match is found, it returns true indicating that the destination name is a global common path.
    * If no match is found, it returns false indicating that the destination name is not a global common path.

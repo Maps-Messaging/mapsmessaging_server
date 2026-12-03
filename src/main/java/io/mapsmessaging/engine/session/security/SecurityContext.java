@@ -34,30 +34,31 @@ import java.util.*;
 @Getter
 public abstract class SecurityContext {
 
-  protected boolean isLoggedIn;
   protected final String username;
+  protected boolean isLoggedIn;
   protected Subject subject;
   protected Identity identity;
 
   private List<UUID> accessIds;
 
-  protected SecurityContext(String username){
+  protected SecurityContext(String username) {
     this.username = username;
     this.identity = AuthManager.getInstance().getUserIdentity(username);
   }
-
-  public abstract void login() throws IOException;
-
-  public abstract void logout();
 
   protected static Subject buildSubject(String user, Principal endPointPrincipal) {
     Set<Principal> principalSet = new HashSet<>();
     Set<String> credentials = new HashSet<>();
     Set<String> privileges = new HashSet<>();
     principalSet.add(new UserPrincipal(user));
-    if(endPointPrincipal != null) principalSet.add(endPointPrincipal);
+    if (endPointPrincipal != null)
+      principalSet.add(endPointPrincipal);
     return new Subject(true, principalSet, credentials, privileges);
   }
+
+  public abstract void login() throws IOException;
+
+  public abstract void logout();
 
   public void buildAccessIds() {
     if (accessIds == null) {
@@ -73,8 +74,8 @@ public abstract class SecurityContext {
   }
 
   @Override
-  public String toString(){
-    return "Username:"+username+"/tSubject:"+subject;
+  public String toString() {
+    return "Username:" + username + "/tSubject:" + subject;
   }
 
 }

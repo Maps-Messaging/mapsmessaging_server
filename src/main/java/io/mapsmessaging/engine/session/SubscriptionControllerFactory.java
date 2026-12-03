@@ -32,8 +32,7 @@ class SubscriptionControllerFactory {
     return new SubscriptionController(context, destinationManager, subscriptions);
   }
 
-  SubscriptionController create(String sessionId, SessionDetails sessionDetails, DestinationManager destinationManager,
-      Map<String, SubscriptionContext> subscriptions) {
+  SubscriptionController create(String sessionId, SessionDetails sessionDetails, DestinationManager destinationManager, Map<String, SubscriptionContext> subscriptions) {
     return new SubscriptionController(sessionId, sessionDetails, destinationManager, subscriptions);
   }
 }

@@ -35,14 +35,6 @@ public class SubAck extends MQTTPacket {
     this.packetId = packetId;
   }
 
-  public int getPacketId() {
-    return packetId;
-  }
-
-  public byte[] getResult() {
-    return result;
-  }
-
   public SubAck(byte fixedHeader, long remainingLen, Packet packet) throws MalformedException {
     super(SUBACK);
     if ((fixedHeader & 0xf) != 0) {
@@ -54,6 +46,14 @@ public class SubAck extends MQTTPacket {
     packetId = readShort(packet);
     result = new byte[(int) remainingLen - 2];
     packet.get(result);
+  }
+
+  public int getPacketId() {
+    return packetId;
+  }
+
+  public byte[] getResult() {
+    return result;
   }
 
   @Override

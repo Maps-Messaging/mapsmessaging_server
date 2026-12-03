@@ -23,6 +23,7 @@ import io.mapsmessaging.network.io.Packet;
 import io.mapsmessaging.network.protocol.EndOfBufferException;
 import io.mapsmessaging.network.protocol.impl.mqtt.packet.MQTTPacket;
 import io.mapsmessaging.network.protocol.impl.mqtt.packet.MalformedException;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -30,8 +31,8 @@ import java.util.List;
 
 public class UnsubAck5 extends MQTTPacket5 {
 
-  private int packetId;
   private final List<StatusCode> reasonCodes;
+  private final int packetId;
 
   public UnsubAck5(int packetId) {
     this(packetId, new StatusCode[]{StatusCode.SUCCESS});
@@ -52,14 +53,6 @@ public class UnsubAck5 extends MQTTPacket5 {
     }
     this.packetId = packetId;
     reasonCodes = Collections.unmodifiableList(Arrays.asList(reasons.clone()));
-  }
-
-  public int getPacketId() {
-    return packetId;
-  }
-
-  public List<StatusCode> getReasonCodes() {
-    return reasonCodes;
   }
 
   public UnsubAck5(byte fixedHeader, long remainingLen, Packet packet) throws MalformedException, EndOfBufferException {
@@ -106,11 +99,15 @@ public class UnsubAck5 extends MQTTPacket5 {
   }
 
   private static boolean isAllowedReason(StatusCode reason) {
-    return reason == StatusCode.SUCCESS || reason == StatusCode.NO_SUBSCRIPTION_EXISTED
-        || reason == StatusCode.UNSPECIFIED_ERROR
-        || reason == StatusCode.IMPLEMENTATION_SPECIFIC_ERROR
-        || reason == StatusCode.NOT_AUTHORISED || reason == StatusCode.TOPIC_FILTER_INVALID
-        || reason == StatusCode.PACKET_IDENTIFIER_INUSE;
+    return reason == StatusCode.SUCCESS || reason == StatusCode.NO_SUBSCRIPTION_EXISTED || reason == StatusCode.UNSPECIFIED_ERROR || reason == StatusCode.IMPLEMENTATION_SPECIFIC_ERROR || reason == StatusCode.NOT_AUTHORISED || reason == StatusCode.TOPIC_FILTER_INVALID || reason == StatusCode.PACKET_IDENTIFIER_INUSE;
+  }
+
+  public int getPacketId() {
+    return packetId;
+  }
+
+  public List<StatusCode> getReasonCodes() {
+    return reasonCodes;
   }
 
   @Override
