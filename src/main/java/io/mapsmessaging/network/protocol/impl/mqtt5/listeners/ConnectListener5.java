@@ -167,6 +167,7 @@ public class ConnectListener5 extends PacketListener5 {
         if (sendResponseInfo) {
           connAck.add(new ResponseInformation(connAck.getStatusCode().getDescription()));
         }
+        fitServerReference(connect, connAck);
         mqtt.sendConnectAck(connAck);
         if (connAck.getStatusCode() == StatusCode.SUCCESS)
           mqtt.establishmentComplete();
@@ -177,7 +178,21 @@ public class ConnectListener5 extends PacketListener5 {
       closeAfterAcknowledgement(mqtt, connAck, endPoint);
       if (sendResponseInfo)
         connAck.add(new ResponseInformation(connAck.getStatusCode().getDescription()));
+      fitServerReference(connect, connAck);
       mqtt.sendConnectAck(connAck);
+    }
+  }
+
+  private void fitServerReference(Connect5 connect, ConnAck5 connAck) {
+    MaximumPacketSize maximum = (MaximumPacketSize) connect.getProperties().get(MessagePropertyFactory.MAXIMUM_PACKET_SIZE);
+    if (maximum == null || connAck.getProperties().get(MessagePropertyFactory.SERVER_REFERENCE) == null) {
+      return;
+    }
+    int propertiesSize = connAck.propertiesSize();
+    int remainingLength = 2 + connAck.lengthSize(propertiesSize) + propertiesSize;
+    long packetSize = 1L + connAck.lengthSize(remainingLength) + remainingLength;
+    if (packetSize > maximum.getMaximumPacketSize()) {
+      connAck.getProperties().remove(MessagePropertyFactory.SERVER_REFERENCE);
     }
   }
 
