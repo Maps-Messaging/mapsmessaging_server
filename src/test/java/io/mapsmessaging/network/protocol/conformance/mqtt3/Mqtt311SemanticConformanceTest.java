@@ -186,6 +186,7 @@ class Mqtt311SemanticConformanceTest extends BaseTestConfig {
   }
 
   @Test
+  @ProtocolRequirement(specification = "MQTT-3.1.1", value = "MQTT-3.8.4-6", source = ProtocolRequirement.MQTT_311_SOURCE)
   void downgradedQosZeroDeliveriesDoNotExhaustSubscriptionCredits() throws Exception {
     int messageCount = 2048;
     for (int subscriptionQos = 1; subscriptionQos <= 2; subscriptionQos++) {
