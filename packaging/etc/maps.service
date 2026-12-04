@@ -19,6 +19,7 @@ LimitNOFILE=65535
 TimeoutStartSec=15s
 TimeoutStopSec=10s
 TasksMax=8192
+LimitMEMLOCK=infinity
 
 [Install]
 WantedBy=multi-user.target
