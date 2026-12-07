@@ -59,6 +59,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 
 @java.lang.SuppressWarnings("DuplicatedBlocks")
@@ -78,7 +79,7 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
   private final MqttConfigDTO mqttConfig;
   @Getter
   private final RemoteSubscriptionTracker remoteSubscriptionTracker;
-  private volatile boolean closed;
+  private final AtomicBoolean closed = new AtomicBoolean();
   @Getter
   private Session session;
   @Getter
@@ -100,7 +101,6 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
     inboundPublishes = new InboundPublishFlow(endPoint::executeOnSelector, () -> selectorTask.suspendReads(), beforeReplay -> selectorTask.resumeReadsOnSelector(beforeReplay), this::failInboundPublish);
     packetListenerFactory = new PacketListenerFactory();
     packetFactory = new PacketFactory(this);
-    closed = false;
     packetIdManager = new PacketIdManager();
     remoteSubscriptionTracker = new RemoteSubscriptionTracker(packetIdManager);
   }
@@ -111,12 +111,15 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
     selectorTask.getReadTask().pushOutstandingData(packet);
   }
 
+  public boolean isClosed() {
+    return closed.get();
+  }
+
   @Override
   public void close() throws IOException {
-    if (closed) {
+    if (!closed.compareAndSet(false, true)) {
       return;
     }
-    closed = true;
     closeInboundPublishFlow();
     pubRelAcknowledgements.values().forEach(pending -> pending.future().completeExceptionally(new IOException("Delivery session is closed")));
     pubRelAcknowledgements.clear();
@@ -280,7 +283,7 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
    * Called after CONNACK and before waking engine deliveries already accepted at PUBREC.
    */
   public boolean isDeliverySessionActive(Session candidate) {
-    return !closed && session == candidate && candidate != null && !candidate.isClosed();
+    return !closed.get() && session == candidate && candidate != null && !candidate.isClosed();
   }
 
   public boolean isPubRelReady(int packetId) {
@@ -343,7 +346,7 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
         }
         ownedGate.ready().set(false);
         ownedGate.future().completeExceptionally(error);
-        if (!closed && session == activeSession) {
+        if (!closed.get() && session == activeSession) {
           try {
             endPoint.close();
           } catch (IOException closeError) {
@@ -353,7 +356,7 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
       });
     } catch (RuntimeException error) {
       ownedGate.future().completeExceptionally(error);
-      if (!closed && session == activeSession) {
+      if (!closed.get() && session == activeSession) {
         try {
           endPoint.close();
         } catch (IOException closeError) {
@@ -433,7 +436,7 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
   @Override
   public void sendKeepAlive() {
     Session activeSession = session;
-    if (closed || activeSession == null || activeSession.isClosed()) {
+    if (closed.get() || activeSession == null || activeSession.isClosed()) {
       return;
     }
     try {
@@ -456,7 +459,9 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
   }
 
   private void closeAfterKeepAliveTimeout(Session activeSession) {
-    closed = true;
+    if (!closed.compareAndSet(false, true)) {
+      return;
+    }
     closeInboundPublishFlow();
     try {
       if (selectorTask.isOpen()) {
@@ -496,6 +501,9 @@ public class MQTTProtocol extends Protocol implements RemoteSubscriptionProtocol
 
   @Override
   public void sendMessage(@NotNull @NonNull MessageEvent messageEvent) {
+    if (closed.get()) {
+      return;
+    }
     try {
       sendDelivery(messageEvent);
     } catch (java.io.UncheckedIOException error) {

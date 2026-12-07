@@ -63,6 +63,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 // Between MQTT 3/4 and 5 there is duplicate code base, yes this is by design
 @java.lang.SuppressWarnings("DuplicatedBlocks")
@@ -93,8 +94,7 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
   private final MqttConfig mqttConfig;
   @Getter
   private final RemoteSubscriptionTracker remoteSubscriptionTracker;
-  @Getter
-  private volatile boolean closed;
+  private final AtomicBoolean closed = new AtomicBoolean();
   @Getter
   private Session session;
   @Getter
@@ -139,7 +139,6 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
     inboundPublishes = new InboundPublishFlow(endPoint::executeOnSelector, () -> selectorTask.suspendReads(), beforeReplay -> selectorTask.resumeReadsOnSelector(beforeReplay), this::failInboundPublish);
     packetListenerFactory = new PacketListenerFactory5();
     packetFactory = new PacketFactory5(this);
-    closed = false;
     packetIdManager = new PacketIdManager();
     remoteSubscriptionTracker = new RemoteSubscriptionTracker(packetIdManager);
     SaslConfigDTO saslConfig = endPoint.getConfig().getSaslConfig();
@@ -162,12 +161,15 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
     return session.getSecurityContext().getSubject();
   }
 
+  public boolean isClosed() {
+    return closed.get();
+  }
+
   @Override
   public void close() throws IOException {
-    if (closed) {
+    if (!closed.compareAndSet(false, true)) {
       return;
     }
-    closed = true;
     closeInboundPublishFlow();
     pubRelAcknowledgements.values().forEach(pending -> pending.future().completeExceptionally(new IOException("Delivery session is closed")));
     pubRelAcknowledgements.clear();
@@ -305,7 +307,7 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
    * Called after CONNACK and before waking engine deliveries already accepted at PUBREC.
    */
   public boolean isDeliverySessionActive(Session candidate) {
-    return !closed && session == candidate && candidate != null && !candidate.isClosed();
+    return !closed.get() && session == candidate && candidate != null && !candidate.isClosed();
   }
 
   public boolean isPubRelReady(int packetId) {
@@ -368,7 +370,7 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
         }
         ownedGate.ready().set(false);
         ownedGate.future().completeExceptionally(error);
-        if (!closed && session == activeSession) {
+        if (!closed.get() && session == activeSession) {
           try {
             endPoint.close();
           } catch (IOException closeError) {
@@ -378,7 +380,7 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
       });
     } catch (RuntimeException error) {
       ownedGate.future().completeExceptionally(error);
-      if (!closed && session == activeSession) {
+      if (!closed.get() && session == activeSession) {
         try {
           endPoint.close();
         } catch (IOException closeError) {
@@ -473,7 +475,7 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
   @Override
   public void sendKeepAlive() {
     Session activeSession = session;
-    if (closed || activeSession == null || activeSession.isClosed()) {
+    if (closed.get() || activeSession == null || activeSession.isClosed()) {
       return;
     }
     try {
@@ -496,7 +498,9 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
   }
 
   private void closeAfterKeepAliveTimeout(Session activeSession) {
-    closed = true;
+    if (!closed.compareAndSet(false, true)) {
+      return;
+    }
     closeInboundPublishFlow();
     try {
       if (selectorTask.isOpen()) {
@@ -542,6 +546,9 @@ public class MQTT5Protocol extends Protocol implements RemoteSubscriptionProtoco
 
   @Override
   public void sendMessage(@NotNull @NonNull MessageEvent messageEvent) {
+    if (closed.get()) {
+      return;
+    }
     try {
       sendDelivery(messageEvent);
     } catch (java.io.UncheckedIOException error) {

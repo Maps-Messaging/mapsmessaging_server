@@ -52,6 +52,9 @@ public class ProtocolClientConnection implements ClientConnection {
 
   @Override
   public boolean tryAcquireSendSlot(SubscribedEventManager subscription) {
+    if (isMqttClosed()) {
+      return false;
+    }
     if (protocol instanceof MQTTProtocol mqttProtocol) {
       return mqttProtocol.getPacketIdManager().tryAcquireSendSlot(subscription);
     }
@@ -66,6 +69,9 @@ public class ProtocolClientConnection implements ClientConnection {
 
   @Override
   public boolean tryAcquireSendSlot(SubscribedEventManager subscription, Message message) {
+    if (isMqttClosed()) {
+      return false;
+    }
     PacketIdManager manager = packetIdManager();
     Integer savedIdentifier = manager == null || subscription == null || message == null ? null : manager.getPacketIdentifier(subscription, message.getIdentifier());
     boolean savedReliableDelivery = savedIdentifier != null && manager.getPacketQos(savedIdentifier) > 0;
@@ -140,6 +146,16 @@ public class ProtocolClientConnection implements ClientConnection {
       packetIdManager.setMaximumOutstanding(maximumOutstanding);
     }
     return packetIdManager.tryAcquireSendSlot(subscription);
+  }
+
+  private boolean isMqttClosed() {
+    if (protocol instanceof MQTTProtocol mqtt) {
+      return mqtt.isClosed();
+    }
+    if (protocol instanceof MQTT5Protocol mqtt5) {
+      return mqtt5.isClosed();
+    }
+    return false;
   }
 
   private PacketIdManager packetIdManager() {
