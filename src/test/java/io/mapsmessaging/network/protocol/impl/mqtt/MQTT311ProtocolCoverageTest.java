@@ -7,13 +7,17 @@
 
 package io.mapsmessaging.network.protocol.impl.mqtt;
 
+import io.mapsmessaging.api.MessageEvent;
 import io.mapsmessaging.api.Session;
+import io.mapsmessaging.api.SubscribedEventManager;
+import io.mapsmessaging.api.message.Message;
 import io.mapsmessaging.api.features.QualityOfService;
 import io.mapsmessaging.config.protocol.impl.MqttConfig;
 import io.mapsmessaging.dto.rest.config.network.EndPointConfigDTO;
 import io.mapsmessaging.dto.rest.config.network.EndPointServerConfigDTO;
 import io.mapsmessaging.engine.destination.subscription.SubscriptionContext;
 import io.mapsmessaging.engine.session.security.SecurityContext;
+import io.mapsmessaging.network.ProtocolClientConnection;
 import io.mapsmessaging.network.io.EndPoint;
 import io.mapsmessaging.network.io.EndPointStatus;
 import io.mapsmessaging.network.io.Packet;
@@ -32,6 +36,7 @@ import io.mapsmessaging.network.protocol.impl.mqtt.packet.PubAck;
 import io.mapsmessaging.network.protocol.impl.mqtt.packet.Publish;
 import io.mapsmessaging.network.protocol.impl.mqtt.packet.Subscribe;
 import io.mapsmessaging.network.protocol.impl.mqtt.packet.Unsubscribe;
+import io.mapsmessaging.storage.delivery.PacketIdStore;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
@@ -44,7 +49,13 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
@@ -130,7 +141,7 @@ class MQTT311ProtocolCoverageTest {
       boolean sessionClosed) throws Exception {
     Fixture fixture = fixture();
     if (protocolClosed) {
-      setField(fixture.protocol, "closed", true);
+      ((AtomicBoolean) field(fixture.protocol, "closed")).set(true);
     }
     if (sessionPresent) {
       Session session = mock(Session.class);
@@ -462,6 +473,53 @@ class MQTT311ProtocolCoverageTest {
 
     verify(fixture.endPointStatus).incrementSentMessages();
     verify(fixture.selectorTask).push(frame);
+  }
+
+  @Test
+  void closedProtocolRejectsEngineDeliveryAndSendSlots() throws Exception {
+    Fixture fixture = fixture();
+    try (PacketIdStore store = PacketIdStore.memory(32)) {
+      fixture.protocol.getPacketIdManager().bindStore(store);
+      fixture.protocol.close();
+      store.close();
+
+      SubscribedEventManager subscription = mock(SubscribedEventManager.class);
+      Message message = mock(Message.class);
+      MessageEvent event = mock(MessageEvent.class);
+      ProtocolClientConnection connection = new ProtocolClientConnection(fixture.protocol);
+
+      assertTrue(fixture.protocol.isClosed());
+      assertFalse(connection.tryAcquireSendSlot(subscription));
+      assertFalse(connection.tryAcquireSendSlot(subscription, message));
+      fixture.protocol.sendMessage(event);
+
+      verifyNoInteractions(subscription, message, event);
+      assertTrue(fixture.frames.isEmpty());
+    }
+  }
+
+  @Test
+  void concurrentCloseOnlyClosesEndpointOnce() throws Exception {
+    Fixture fixture = fixture();
+    CountDownLatch start = new CountDownLatch(1);
+    try (ExecutorService executor = Executors.newFixedThreadPool(2)) {
+      Future<?> first = executor.submit(() -> {
+        start.await();
+        fixture.protocol.close();
+        return null;
+      });
+      Future<?> second = executor.submit(() -> {
+        start.await();
+        fixture.protocol.close();
+        return null;
+      });
+      start.countDown();
+      first.get(5, TimeUnit.SECONDS);
+      second.get(5, TimeUnit.SECONDS);
+    }
+
+    assertTrue(fixture.protocol.isClosed());
+    verify(fixture.endPoint, times(1)).close();
   }
 
   private static Fixture fixture() throws Exception {
