@@ -52,6 +52,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import java.lang.reflect.Field;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 
@@ -65,6 +66,7 @@ class ReliabilityNullLifecycleTest {
   @Test
   void filtered_outbound_message_completes_without_running_analyser_on_null() throws Exception {
     MQTTProtocol protocol = mock(MQTTProtocol.class, CALLS_REAL_METHODS);
+    setField(protocol, "closed", new AtomicBoolean(false));
     setField(protocol, "packetIdManager", new PacketIdManager());
     var transformer = mock(io.mapsmessaging.api.transformers.InterServerTransformation.class);
     setField(protocol, "destinationTransformerMap", java.util.Map.of("/sensor", transformer));
@@ -84,6 +86,7 @@ class ReliabilityNullLifecycleTest {
   @Test
   void mqtt_delivery_uses_the_captured_context_when_it_is_removed_during_processing() throws Exception {
     MQTTProtocol protocol = mock(MQTTProtocol.class, CALLS_REAL_METHODS);
+    setField(protocol, "closed", new AtomicBoolean(false));
     setField(protocol, "packetIdManager", new PacketIdManager());
     setField(protocol, "destinationTransformerMap", new ConcurrentHashMap<>());
     setField(protocol, "topicNameMapping", new ConcurrentHashMap<>());
@@ -139,6 +142,7 @@ class ReliabilityNullLifecycleTest {
     Protocol protocol = mock(type);
     setField(protocol, "logger", mock(Logger.class));
     if (type == MQTTProtocol.class || type == MQTT5Protocol.class) {
+      setField(protocol, "closed", new AtomicBoolean(false));
       setField(protocol, "packetIdManager", new PacketIdManager());
       doCallRealMethod().when(protocol).parseOutboundMessage(any());
     }
