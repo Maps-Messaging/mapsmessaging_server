@@ -16,7 +16,7 @@
  *  limitations under the License.
  */
 
-package io.mapsmessaging.mcp;
+package io.mapsmessaging.rest.mcp;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
@@ -102,13 +102,14 @@ class McpManagerTest {
   }
 
   @Test
-  void requestLimitsAreIndependentAndLegacyAliasSharesTwinLimits() throws IOException {
+  void requestLimitsAreIndependentAndProviderNameIsRequired() throws IOException {
     AtomicLong clock = new AtomicLong();
     McpProviderConfig limited = new McpProviderConfig(TOKEN_A, 128, 1024, 256, 1, 1);
     try (McpRegistration first = manager.register("twin", limited, provider("twin", List.of()), clock::get);
          McpRegistration second = manager.register("beta", new McpProviderConfig(TOKEN_B), provider("beta", List.of()), clock::get)) {
       assertEquals(200, post("twin", TOKEN_A, PING).getStatus());
-      assertEquals(429, manager.handle("twin", request(McpManager.REST_PATH, TOKEN_A, PING)).getStatus());
+      assertEquals(429, post("twin", TOKEN_A, PING).getStatus());
+      assertEquals(404, manager.handle("twin", request(McpManager.REST_PATH, TOKEN_A, PING)).getStatus());
       assertEquals(200, post("beta", TOKEN_B, PING).getStatus());
       assertEquals(404, manager.handle("beta", request(McpManager.REST_PATH, TOKEN_B, PING)).getStatus());
       clock.addAndGet(TimeUnit.SECONDS.toNanos(1));

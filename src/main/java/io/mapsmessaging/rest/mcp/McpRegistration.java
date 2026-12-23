@@ -16,26 +16,12 @@
  *  limitations under the License.
  */
 
-package io.mapsmessaging.mcp;
+package io.mapsmessaging.rest.mcp;
 
-import java.util.List;
+/** Ownership of one active provider; closing it cannot unregister a replacement. */
+@FunctionalInterface
+public interface McpRegistration extends AutoCloseable {
 
-/**
- * A trusted in-process provider contributes a fixed set of tools to a named MCP endpoint.
- * Providers must enforce resource and operation permissions themselves; registration and
- * MCP tool annotations are not authorisation for Maps management operations.
- */
-public interface McpProvider {
-
-  String serverName();
-
-  String serverVersion();
-
-  String instructions();
-
-  List<McpTool> tools();
-
-  default String operationFailureMessage() {
-    return "MCP operation failed";
-  }
+  @Override
+  void close();
 }

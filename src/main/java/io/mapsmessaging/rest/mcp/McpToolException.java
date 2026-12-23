@@ -16,7 +16,7 @@
  *  limitations under the License.
  */
 
-package io.mapsmessaging.mcp;
+package io.mapsmessaging.rest.mcp;
 
 /** A deliberately client-visible failure; never include raw runtime exceptions or secrets. */
 public final class McpToolException extends RuntimeException {

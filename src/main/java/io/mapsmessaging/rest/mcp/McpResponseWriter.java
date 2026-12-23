@@ -16,7 +16,7 @@
  *  limitations under the License.
  */
 
-package io.mapsmessaging.mcp;
+package io.mapsmessaging.rest.mcp;
 
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.MediaType;

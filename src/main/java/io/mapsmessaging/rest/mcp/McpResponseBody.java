@@ -16,12 +16,21 @@
  *  limitations under the License.
  */
 
-package io.mapsmessaging.mcp;
+package io.mapsmessaging.rest.mcp;
 
-/** Ownership of one active provider; closing it cannot unregister a replacement. */
-@FunctionalInterface
-public interface McpRegistration extends AutoCloseable {
+import java.io.IOException;
+import java.io.OutputStream;
 
-  @Override
-  void close();
+/** Already encoded and size-checked JSON-RPC response. */
+public final class McpResponseBody {
+
+  private final byte[] bytes;
+
+  McpResponseBody(byte[] bytes) {
+    this.bytes = bytes;
+  }
+
+  void writeTo(OutputStream output) throws IOException {
+    output.write(bytes);
+  }
 }

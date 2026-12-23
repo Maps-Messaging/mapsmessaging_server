@@ -16,7 +16,7 @@
  *  limitations under the License.
  */
 
-package io.mapsmessaging.mcp;
+package io.mapsmessaging.rest.mcp;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;

@@ -16,7 +16,7 @@
  *  limitations under the License.
  */
 
-package io.mapsmessaging.mcp;
+package io.mapsmessaging.rest.mcp;
 
 import io.mapsmessaging.rest.auth.ResourceManagedAuthentication;
 import io.swagger.v3.oas.annotations.Operation;
@@ -38,61 +38,11 @@ import java.io.IOException;
 
 import static io.mapsmessaging.rest.api.Constants.URI_PATH;
 
-@Path(URI_PATH + "/mcp")
+@Path(URI_PATH + "/mcp/{provider}")
 @Tag(name = "Maps MCP")
 public final class McpRestApi {
 
   @POST
-  @ResourceManagedAuthentication
-  @Operation(hidden = true)
-  public Response post(@Context HttpServletRequest request) throws IOException {
-    return McpManager.getInstance().handle("twin", request);
-  }
-
-  @GET
-  @ResourceManagedAuthentication
-  @Operation(hidden = true)
-  public Response get(@Context HttpServletRequest request) throws IOException {
-    return McpManager.getInstance().handle("twin", request);
-  }
-
-  @DELETE
-  @ResourceManagedAuthentication
-  @Operation(hidden = true)
-  public Response delete(@Context HttpServletRequest request) throws IOException {
-    return McpManager.getInstance().handle("twin", request);
-  }
-
-  @HEAD
-  @ResourceManagedAuthentication
-  @Operation(hidden = true)
-  public Response head(@Context HttpServletRequest request) throws IOException {
-    return McpManager.getInstance().handle("twin", request);
-  }
-
-  @OPTIONS
-  @ResourceManagedAuthentication
-  @Operation(hidden = true)
-  public Response options(@Context HttpServletRequest request) throws IOException {
-    return McpManager.getInstance().handle("twin", request);
-  }
-
-  @PUT
-  @ResourceManagedAuthentication
-  @Operation(hidden = true)
-  public Response put(@Context HttpServletRequest request) throws IOException {
-    return McpManager.getInstance().handle("twin", request);
-  }
-
-  @PATCH
-  @ResourceManagedAuthentication
-  @Operation(hidden = true)
-  public Response patch(@Context HttpServletRequest request) throws IOException {
-    return McpManager.getInstance().handle("twin", request);
-  }
-
-  @POST
-  @Path("{provider}")
   @ResourceManagedAuthentication
   @Operation(summary = "Process a named MCP provider request", description = "Local-only, bearer-authenticated, stateless Streamable HTTP.")
   public Response postProvider(@PathParam("provider") String provider, @Context HttpServletRequest request) throws IOException {
@@ -100,7 +50,6 @@ public final class McpRestApi {
   }
 
   @GET
-  @Path("{provider}")
   @ResourceManagedAuthentication
   @Operation(hidden = true)
   public Response getProvider(@PathParam("provider") String provider, @Context HttpServletRequest request) throws IOException {
@@ -108,7 +57,6 @@ public final class McpRestApi {
   }
 
   @DELETE
-  @Path("{provider}")
   @ResourceManagedAuthentication
   @Operation(hidden = true)
   public Response deleteProvider(@PathParam("provider") String provider, @Context HttpServletRequest request) throws IOException {
@@ -116,7 +64,6 @@ public final class McpRestApi {
   }
 
   @HEAD
-  @Path("{provider}")
   @ResourceManagedAuthentication
   @Operation(hidden = true)
   public Response headProvider(@PathParam("provider") String provider, @Context HttpServletRequest request) throws IOException {
@@ -124,7 +71,6 @@ public final class McpRestApi {
   }
 
   @OPTIONS
-  @Path("{provider}")
   @ResourceManagedAuthentication
   @Operation(hidden = true)
   public Response optionsProvider(@PathParam("provider") String provider, @Context HttpServletRequest request) throws IOException {
@@ -132,7 +78,6 @@ public final class McpRestApi {
   }
 
   @PUT
-  @Path("{provider}")
   @ResourceManagedAuthentication
   @Operation(hidden = true)
   public Response putProvider(@PathParam("provider") String provider, @Context HttpServletRequest request) throws IOException {
@@ -140,7 +85,6 @@ public final class McpRestApi {
   }
 
   @PATCH
-  @Path("{provider}")
   @ResourceManagedAuthentication
   @Operation(hidden = true)
   public Response patchProvider(@PathParam("provider") String provider, @Context HttpServletRequest request) throws IOException {

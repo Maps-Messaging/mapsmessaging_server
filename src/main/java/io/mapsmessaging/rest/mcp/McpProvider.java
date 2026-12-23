@@ -16,21 +16,26 @@
  *  limitations under the License.
  */
 
-package io.mapsmessaging.mcp;
+package io.mapsmessaging.rest.mcp;
 
-import java.io.IOException;
-import java.io.OutputStream;
+import java.util.List;
 
-/** Already encoded and size-checked JSON-RPC response. */
-public final class McpResponseBody {
+/**
+ * A trusted in-process provider contributes a fixed set of tools to a named MCP endpoint.
+ * Providers must enforce resource and operation permissions themselves; registration and
+ * MCP tool annotations are not authorisation for Maps management operations.
+ */
+public interface McpProvider {
 
-  private final byte[] bytes;
+  String serverName();
 
-  McpResponseBody(byte[] bytes) {
-    this.bytes = bytes;
-  }
+  String serverVersion();
 
-  void writeTo(OutputStream output) throws IOException {
-    output.write(bytes);
+  String instructions();
+
+  List<McpTool> tools();
+
+  default String operationFailureMessage() {
+    return "MCP operation failed";
   }
 }

@@ -16,7 +16,7 @@
  *  limitations under the License.
  */
 
-package io.mapsmessaging.mcp;
+package io.mapsmessaging.rest.mcp;
 
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
@@ -63,8 +63,7 @@ final class McpRequestHandler {
 
   Response handle(HttpServletRequest request) throws IOException {
     String path = request.getRequestURI();
-    boolean legacyTwin = "twin".equals(name) && McpManager.REST_PATH.equals(path);
-    if ((!legacyTwin && !(McpManager.REST_PATH + "/" + name).equals(path)) || request.getQueryString() != null) {
+    if (!(McpManager.REST_PATH + "/" + name).equals(path) || request.getQueryString() != null) {
       return response(404).build();
     }
     if (!isLocal(request)) {
