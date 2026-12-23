@@ -317,6 +317,7 @@ public class RestApiServerManager implements Agent {
     endpoints.add("io.mapsmessaging.rest.api.impl");
     endpoints.add("io.mapsmessaging.rest.api.impl.messaging");
     endpoints.add("io.mapsmessaging.rest.translation");
+    endpoints.add("io.mapsmessaging.mcp");
 
     if (config.isEnableSwagger()) {
       endpoints.add("io.swagger.v3.jaxrs2.integration.resources");
