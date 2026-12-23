@@ -8,6 +8,7 @@ import jakarta.servlet.http.HttpSession;
 import jakarta.ws.rs.Priorities;
 import jakarta.ws.rs.container.ContainerRequestContext;
 import jakarta.ws.rs.container.ContainerRequestFilter;
+import jakarta.ws.rs.container.ResourceInfo;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
@@ -26,6 +27,9 @@ public abstract class BaseAuthenticationFilter implements ContainerRequestFilter
   @Context
   private HttpServletRequest httpRequest;
 
+  @Context
+  private ResourceInfo resourceInfo;
+
   @Getter
   @Setter
   protected static int maxInactiveInterval = 600;
@@ -38,6 +42,11 @@ public abstract class BaseAuthenticationFilter implements ContainerRequestFilter
 
   @Override
   public void filter(ContainerRequestContext containerRequest) throws IOException {
+    // Only a matched resource method may explicitly own its authentication.
+    if (resourceInfo != null && resourceInfo.getResourceMethod() != null &&
+        resourceInfo.getResourceMethod().isAnnotationPresent(ResourceManagedAuthentication.class)) {
+      return;
+    }
     String requestPath = containerRequest.getUriInfo().getRequestUri().getPath();
 
     for (String path : OPEN_PATHS) {
