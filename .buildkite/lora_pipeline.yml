@@ -17,7 +17,6 @@ steps:
   - trigger: "095-maps-apps-packaging"
   - trigger: "095-drone-build-and-package"
   - trigger: "100-server-3rd-party-extensions-snapshot"
-  - trigger: "200-build-windows-installer"
     build:
       message: "${BUILDKITE_MESSAGE}"
       commit: "${BUILDKITE_COMMIT}"
