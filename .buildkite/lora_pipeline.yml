@@ -12,9 +12,13 @@ steps:
 
   - wait
   - trigger: "091-maps-digital-twin-snapshot-build"
+  - trigger: "092-stanag-web-viewer-snapshot-build"
   - wait
   - trigger: "092-maps-digital-twin-workbench-snapshot-build"
   - trigger: "093-digital-twin-adapter-snapshot-build"
+
+  - wait
+  - trigger: "093-stanag-state-adapter-snapshot-build"
 
   - wait
   - trigger: "095-maps-apps-packaging"
