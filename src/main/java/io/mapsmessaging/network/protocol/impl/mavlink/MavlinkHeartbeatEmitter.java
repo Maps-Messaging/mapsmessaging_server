@@ -51,6 +51,7 @@ public class MavlinkHeartbeatEmitter implements Runnable {
   private static final int MAVLINK_VERSION = 3;
 
   private final EndPoint endPoint;
+  private final MavlinkConfigDTO mavlinkConfig;
   private final MessageFormatter formatter;
   private final JsonObject input;
   private final JsonObject header;
@@ -60,14 +61,14 @@ public class MavlinkHeartbeatEmitter implements Runnable {
   public MavlinkHeartbeatEmitter(AtomicInteger sequenceCounter, EndPoint endPoint, MavlinkConfigDTO mavlinkConfig, SocketAddress socketAddress) throws IOException {
     this.endPoint = Objects.requireNonNull(endPoint, "endPoint");
     this.socketAddress = socketAddress;
-    Objects.requireNonNull(mavlinkConfig, "mavlinkConfig");
+    this.mavlinkConfig = Objects.requireNonNull(mavlinkConfig, "mavlinkConfig");
 
     MavlinkSchemaConfig config = new MavlinkSchemaConfig();
     config.setDialect(mavlinkConfig.getDialectName());
     formatter = MessageFormatterFactory.getInstance().getFormatter(config);
 
     sequence = sequenceCounter;
-    header = createHeader(mavlinkConfig);
+    header = createHeader();
     input = new JsonObject();
     input.add("header", header);
     input.add("payload", createPayload());
@@ -76,21 +77,32 @@ public class MavlinkHeartbeatEmitter implements Runnable {
   @Override
   public void run() {
     try {
+      int system;
+      int component;
+      synchronized (mavlinkConfig) {
+        if (!mavlinkConfig.hasLocalMavlinkIdentity()) {
+          return;
+        }
+        system = mavlinkConfig.getSystemId();
+        component = mavlinkConfig.getComponentId();
+      }
+      header.addProperty("systemId", system);
+      header.addProperty("componentId", component);
       updateSequence();
       byte[] frame = formatter.parseFromJson(input);
       Packet packet = new Packet(ByteBuffer.wrap(frame));
       packet.setFromAddress(socketAddress);
-      endPoint.sendPacket(packet);
+      if (mavlinkConfig.matchesLocalMavlinkIdentity(system, component)) {
+        endPoint.sendPacket(packet);
+      }
     } catch (Throwable e) {
       logger.log(MAVLINK_FAILED_SENDING_HEARTBEAT, endPoint.getName(), e);
     }
   }
 
-  private JsonObject createHeader(MavlinkConfigDTO mavlinkConfig) {
+  private JsonObject createHeader() {
     JsonObject json = new JsonObject();
     json.addProperty("version", MAVLINK_V2);
-    json.addProperty("systemId", mavlinkConfig.getSystemId());
-    json.addProperty("componentId", mavlinkConfig.getComponentId());
     json.addProperty("sequence", 0);
     json.addProperty("messageId", HEARTBEAT_MESSAGE_ID);
     json.addProperty("signed", false);

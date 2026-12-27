@@ -109,6 +109,7 @@ public class MavlinkProtocol extends Protocol {
     this.key = key;
     sequenceTrackers = new ConcurrentHashMap<>();
     this.mavlinkConfig = (MavlinkConfigDTO) protocolConfig;
+    mavlinkConfig.validateLocalMavlinkIdentity();
     String dialectName = mavlinkConfig.getDialectName();
     mavlinkEventFactory = MavlinkInterfaceManager.loadDialect(dialectName);
 
@@ -158,9 +159,7 @@ public class MavlinkProtocol extends Protocol {
     cancellationTopicName = outboundTopic == null || outboundTopic.isEmpty() ? null : outboundTopic + "/cancel";
     statusDispatcher = new MavlinkTransactionStatusDispatcher();
     transactionManager = new MavlinkTransactionManager(this::sendTransactionFrame, this::publishTransactionStatus,
-        outboundTopicName == null ? null : outboundTopicName + "/transactions", key.getSystemId(),
-        mavlinkConfig.hasLocalMavlinkIdentity() ? mavlinkConfig.getSystemId() : 0,
-        mavlinkConfig.hasLocalMavlinkIdentity() ? mavlinkConfig.getComponentId() : 0, endPoint.isUDP());
+        outboundTopicName == null ? null : outboundTopicName + "/transactions", key.getSystemId(), mavlinkConfig, endPoint.isUDP());
     if (mavlinkConfig.hasLocalMavlinkIdentity()) {
       SocketAddress heartbeatAddress = endPoint.isUDP() ? parseSocketAddress(endPoint.getRemoteSocketAddress()) : null;
       heartbeatEmitter = new MavlinkHeartbeatEmitter(sequenceCounter, endPoint, mavlinkConfig, heartbeatAddress);
@@ -251,7 +250,7 @@ public class MavlinkProtocol extends Protocol {
         JsonObject request = outbound.getAsJsonObject();
         if (request.has("operation") || request.has("messages") || isMavlinkCommand(request)) {
           transactionManager.submitNative(request, parts[2]);
-        } else {
+        } else if (mavlinkConfig.hasLocalMavlinkIdentity()) {
           sendData(request, parts[2]);
         }
       }
@@ -283,12 +282,24 @@ public class MavlinkProtocol extends Protocol {
   }
 
   private void sendTransactionFrame(JsonObject input, String socketAddressText) throws Exception {
-    overrideSequence(input);
+    int system;
+    int component;
+    synchronized (mavlinkConfig) {
+      if (!mavlinkConfig.hasLocalMavlinkIdentity()) {
+        throw new IllegalStateException("MAVLink endpoint is listen-only");
+      }
+      system = mavlinkConfig.getSystemId();
+      component = mavlinkConfig.getComponentId();
+    }
+    overrideSequence(input, system, component);
     validateOutboundHeader(input);
     byte[] frame = formatter.parseFromJson(input);
     Packet packet = new Packet(ByteBuffer.wrap(frame));
     if (endPoint.isUDP()) {
       packet.setFromAddress(parseSocketAddress(socketAddressText));
+    }
+    if (!mavlinkConfig.matchesLocalMavlinkIdentity(system, component)) {
+      throw new IllegalStateException("MAVLink local identity changed during encoding");
     }
     endPoint.sendPacket(packet);
     factory.writeTlog(frame);
@@ -553,7 +564,7 @@ public class MavlinkProtocol extends Protocol {
     }
   }
 
-  private void overrideSequence(JsonObject input) {
+  private void overrideSequence(JsonObject input, int system, int component) {
     JsonObject header = input.getAsJsonObject(HEADER_KEY);
     if (header == null) {
       header = new JsonObject();
@@ -561,10 +572,8 @@ public class MavlinkProtocol extends Protocol {
     }
     header.addProperty(SEQUENCE_KEY, nextSequence());
 
-    if (mavlinkConfig.hasLocalMavlinkIdentity()) {
-      header.addProperty(SYSTEM_ID_KEY, mavlinkConfig.getSystemId());
-      header.addProperty(COMPONENT_ID_KEY, mavlinkConfig.getComponentId());
-    }
+    header.addProperty(SYSTEM_ID_KEY, system);
+    header.addProperty(COMPONENT_ID_KEY, component);
   }
 
   public int nextSequence() {

@@ -44,8 +44,9 @@ public class MavlinkConfig extends MavlinkConfigDTO implements Config {
     this.idleSessionTimeout = config.getLongProperty("idleSessionTimeout", idleSessionTimeout);
     this.maximumSessionExpiry = config.getIntProperty("maximumSessionExpiry", maximumSessionExpiry);
     this.advertiseInterval = config.getIntProperty("advertiseInterval", advertiseInterval);
-    this.systemId = readOptionalInteger(config.get(SYSTEM_ID_KEY));
-    this.componentId = readOptionalInteger(config.get(COMPONENT_ID_KEY));
+    this.systemId = readLocalId(config, SYSTEM_ID_KEY);
+    this.componentId = readLocalId(config, COMPONENT_ID_KEY);
+    validateLocalMavlinkIdentity();
     this.maxInFlightEvents = config.getIntProperty("maxInFlightEvents", maxInFlightEvents);
     this.topicNameTemplate = config.getProperty("topicNameTemplate", topicNameTemplate);
     this.statusTopicNameTemplate = config.getProperty("statusTopicNameTemplate", statusTopicNameTemplate);
@@ -64,7 +65,7 @@ public class MavlinkConfig extends MavlinkConfigDTO implements Config {
     this.tlogDirectory = config.getProperty("tlogDirectory", tlogDirectory);
     this.acceptedMessageIds = readIntegerList(config.get(ACCEPTED_MESSAGE_IDS_KEY));
     this.rejectedMessageIds = readIntegerList(config.get(REJECTED_MESSAGE_IDS_KEY));
-    this.acceptedSources = readKnownSources(config.get("acceptedSources"));
+    this.acceptedSources = readKnownSources(config.get(config.keySet().contains("acceptedSources") ? "acceptedSources" : "knownSources"));
     this.heartbeatIntervalSeconds = config.getIntProperty("heartbeatIntervalSeconds", heartbeatIntervalSeconds);
   }
 
@@ -72,6 +73,7 @@ public class MavlinkConfig extends MavlinkConfigDTO implements Config {
   public boolean update(BaseConfigDTO config) {
     boolean hasChanged = false;
     if (config instanceof MavlinkConfigDTO newConfig) {
+      newConfig.validateLocalMavlinkIdentity();
       if (!Objects.equals(dialectName, newConfig.getDialectName())) {
         dialectName = newConfig.getDialectName();
         hasChanged = true;
@@ -88,13 +90,12 @@ public class MavlinkConfig extends MavlinkConfigDTO implements Config {
         advertiseInterval = newConfig.getAdvertiseInterval();
         hasChanged = true;
       }
-      if (!Objects.equals(systemId, newConfig.getSystemId())) {
-        systemId = newConfig.getSystemId();
-        hasChanged = true;
-      }
-      if (!Objects.equals(componentId, newConfig.getComponentId())) {
-        componentId = newConfig.getComponentId();
-        hasChanged = true;
+      synchronized (this) {
+        if (!Objects.equals(systemId, newConfig.getSystemId()) || !Objects.equals(componentId, newConfig.getComponentId())) {
+          systemId = newConfig.getSystemId();
+          componentId = newConfig.getComponentId();
+          hasChanged = true;
+        }
       }
       if (heartbeatIntervalSeconds != newConfig.getHeartbeatIntervalSeconds()) {
         heartbeatIntervalSeconds = newConfig.getHeartbeatIntervalSeconds();
@@ -185,6 +186,7 @@ public class MavlinkConfig extends MavlinkConfigDTO implements Config {
 
   @Override
   public ConfigurationProperties toConfigurationProperties() {
+    validateLocalMavlinkIdentity();
     ConfigurationProperties properties = new ConfigurationProperties();
     ProtocolConfigFactory.pack(properties, this);
     properties.put("dialectName", dialectName);
@@ -215,11 +217,16 @@ public class MavlinkConfig extends MavlinkConfigDTO implements Config {
     return properties;
   }
 
-  private Integer readOptionalInteger(Object raw) {
+  private Integer readLocalId(ConfigurationProperties config, String key) {
+    Object raw = config.get(key);
     if (raw == null) {
       return null;
     }
-    return toInteger(raw);
+    try {
+      return Integer.valueOf(raw.toString().trim());
+    } catch (NumberFormatException e) {
+      throw new IllegalArgumentException("MAVLink " + key + " must be an integer in 1..255", e);
+    }
   }
 
   private void putOptional(ConfigurationProperties properties, String key, Object value) {

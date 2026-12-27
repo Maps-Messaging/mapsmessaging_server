@@ -30,7 +30,9 @@ import io.mapsmessaging.network.io.EndPoint;
 import io.mapsmessaging.network.io.EndPointStatus;
 import io.mapsmessaging.network.io.Packet;
 import io.mapsmessaging.network.protocol.Protocol;
+import io.mapsmessaging.schemas.config.impl.MavlinkSchemaConfig;
 import io.mapsmessaging.schemas.formatters.MessageFormatter;
+import io.mapsmessaging.schemas.formatters.MessageFormatterFactory;
 import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
@@ -64,7 +66,7 @@ class MavlinkProtocolFlowCoverageTest {
   @MethodSource("ignoredOutboundCases")
   void outboundMessageAlwaysCompletesAndRejectsBadCorrelationOrPayload(
       String correlation, String payload) throws Exception {
-    Fixture fixture = fixture();
+    Fixture fixture = activeFixture(7, 8);
     Message message = mock(Message.class);
     when(message.getCorrelationData()).thenReturn(
         correlation == null ? null : correlation.getBytes(StandardCharsets.UTF_8));
@@ -77,6 +79,63 @@ class MavlinkProtocolFlowCoverageTest {
     verify(completion).run();
     verify(fixture.endPoint, never()).sendPacket(any(Packet.class));
     verify(fixture.factory, never()).writeTlog(any());
+  }
+
+  @Test
+  void callerSuppliedHeaderCannotEnableListenOnlyEndpoint() throws Exception {
+    Fixture fixture = fixture();
+    Runnable completion = mock(Runnable.class);
+    fixture.protocol.sendMessage(event("ID#42#127.0.0.1:14550", """
+        {"header":{"systemId":7,"componentId":8,"messageId":66},"payload":{"target_system":42}}
+        """, completion));
+    verify(completion).run();
+    verify(fixture.formatter, never()).parseFromJson(any(JsonObject.class));
+    verify(fixture.endPoint, never()).sendPacket(any(Packet.class));
+    verify(fixture.factory, never()).writeTlog(any());
+    assertEquals(0, fixture.protocol.nextSequence());
+  }
+
+  @Test
+  void disablingIdentityDuringEncodingDiscardsTheFrame() throws Exception {
+    Fixture fixture = activeFixture(7, 8);
+    Runnable completion = mock(Runnable.class);
+    when(fixture.formatter.parseFromJson(any(JsonObject.class))).thenAnswer(invocation -> {
+      fixture.config.setSystemId(null);
+      fixture.config.setComponentId(null);
+      return new byte[]{1, 2, 3};
+    });
+    fixture.protocol.sendMessage(event("ID#42#127.0.0.1:14550", """
+        {"header":{"messageId":66},"payload":{"target_system":42}}
+        """, completion));
+    verify(fixture.formatter).parseFromJson(any(JsonObject.class));
+    verify(fixture.endPoint, never()).sendPacket(any(Packet.class));
+    verify(fixture.factory, never()).writeTlog(any());
+    verify(completion).run();
+  }
+
+  @Test
+  void endpointsMaintainIndependentIdentitiesAndSequences() throws Exception {
+    Fixture first = activeFixture(1, 255);
+    Fixture second = activeFixture(255, 1);
+    MavlinkSchemaConfig schema = new MavlinkSchemaConfig();
+    schema.setDialect("common");
+    when(second.endPoint.getId()).thenReturn(43L);
+    for (Fixture endpoint : List.of(first, second)) {
+      setField(endpoint.protocol, MavlinkProtocol.class, "formatter", MessageFormatterFactory.getInstance().getFormatter(schema));
+      endpoint.protocol.sendMessage(event("ID#" + endpoint.endPoint.getId() + "#127.0.0.1:14550", """
+          {"header":{"version":2,"systemId":7,"componentId":8,"messageId":66,"signed":false,"incompatibilityFlags":0,"compatibilityFlags":0},
+           "payload":{"target_system":42,"target_component":1,"req_stream_id":0,"req_message_rate":1,"start_stop":1}}
+          """, mock(Runnable.class)));
+      ArgumentCaptor<Packet> encoded = ArgumentCaptor.forClass(Packet.class);
+      verify(endpoint.endPoint).sendPacket(encoded.capture());
+      Packet frame = encoded.getValue();
+      assertEquals(0xfd, frame.get(0) & 0xff);
+      assertEquals(0, frame.get(4) & 0xff);
+      assertEquals(endpoint == first ? 1 : 255, frame.get(5) & 0xff);
+      assertEquals(endpoint == first ? 255 : 1, frame.get(6) & 0xff);
+      assertEquals(66, frame.get(7) & 0xff);
+      assertEquals(42, frame.get(12) & 0xff);
+    }
   }
 
   @Test
@@ -197,11 +256,11 @@ class MavlinkProtocolFlowCoverageTest {
 
   @Test
   void engineCommandAndDecodedAckCompleteThroughRealTransactionManager() throws Exception {
-    Fixture fixture = fixture();
+    Fixture fixture = activeFixture(255, 190);
     List<JsonObject> statuses = new ArrayList<>();
     MavlinkTransactionManager manager = new MavlinkTransactionManager(
         (message, destination) -> invoke(fixture.protocol, "sendTransactionFrame", new Class<?>[]{JsonObject.class, String.class}, message, destination),
-        (topic, status) -> statuses.add(status.deepCopy()), "/status", 3, 255, 190);
+        (topic, status) -> statuses.add(status.deepCopy()), "/status", 3, fixture.config);
     setField(fixture.protocol, MavlinkProtocol.class, "transactionManager", manager);
     when(fixture.formatter.parseFromJson(any(JsonObject.class))).thenReturn(new byte[]{1, 2, 3});
     when(fixture.endPoint.sendPacket(any(Packet.class))).thenReturn(3);
@@ -209,7 +268,7 @@ class MavlinkProtocolFlowCoverageTest {
     String command = """
         {
           "transactionId": "engine-command",
-          "header": {"messageId": 76, "systemId": 255, "componentId": 190},
+          "header": {"messageId": 76, "systemId": 11, "componentId": 12},
           "payload": {"target_system": 3, "target_component": 7, "command": 400}
         }
         """;
@@ -218,6 +277,12 @@ class MavlinkProtocolFlowCoverageTest {
       fixture.protocol.sendMessage(event("ID#42#127.0.0.1:14550", command, completion));
       verify(completion).run();
       verify(fixture.endPoint).sendPacket(any(Packet.class));
+      ArgumentCaptor<JsonObject> encoded = ArgumentCaptor.forClass(JsonObject.class);
+      verify(fixture.formatter).parseFromJson(encoded.capture());
+      assertEquals(255, encoded.getValue().getAsJsonObject("header").get("systemId").getAsInt());
+      assertEquals(190, encoded.getValue().getAsJsonObject("header").get("componentId").getAsInt());
+      assertEquals(3, encoded.getValue().getAsJsonObject("payload").get("target_system").getAsInt());
+      assertEquals(7, encoded.getValue().getAsJsonObject("payload").get("target_component").getAsInt());
       assertEquals("WAITING_FOR_ACK", statuses.getLast().get("status").getAsString());
 
       Frame frame = frame(77, 1, false, new byte[0]);
@@ -236,9 +301,16 @@ class MavlinkProtocolFlowCoverageTest {
     }
   }
 
+  private static Fixture activeFixture(int systemId, int componentId) throws Exception {
+    Fixture fixture = fixture();
+    fixture.config.setSystemId(systemId);
+    fixture.config.setComponentId(componentId);
+    return fixture;
+  }
+
   @Test
   void validOutboundMessageOverridesSequenceAndWritesFrame() throws Exception {
-    Fixture fixture = fixture();
+    Fixture fixture = activeFixture(7, 8);
     byte[] frame = new byte[]{1, 2, 3, 4};
     when(fixture.formatter.parseFromJson(any(JsonObject.class))).thenReturn(frame);
     when(fixture.endPoint.sendPacket(any(Packet.class))).thenReturn(frame.length);
@@ -282,7 +354,7 @@ class MavlinkProtocolFlowCoverageTest {
 
   @Test
   void udpOutboundUsesCorrelationSocketAddress() throws Exception {
-    Fixture fixture = fixture();
+    Fixture fixture = activeFixture(7, 8);
     when(fixture.endPoint.isUDP()).thenReturn(true);
     byte[] frame = new byte[]{4, 5, 6};
     when(fixture.formatter.parseFromJson(any(JsonObject.class))).thenReturn(frame);
@@ -303,7 +375,7 @@ class MavlinkProtocolFlowCoverageTest {
 
   @Test
   void formatterFailureIsContainedAndStillCompletesMessage() throws Exception {
-    Fixture fixture = fixture();
+    Fixture fixture = activeFixture(7, 8);
     when(fixture.formatter.parseFromJson(any(JsonObject.class)))
         .thenThrow(new IOException("expected"));
     Runnable completion = mock(Runnable.class);
@@ -320,7 +392,7 @@ class MavlinkProtocolFlowCoverageTest {
 
   @Test
   void endpointSendFailureDoesNotWriteTlogAndStillCompletesMessage() throws Exception {
-    Fixture fixture = fixture();
+    Fixture fixture = activeFixture(7, 8);
     byte[] frame = new byte[]{1, 1, 2, 3};
     when(fixture.formatter.parseFromJson(any(JsonObject.class))).thenReturn(frame);
     when(fixture.endPoint.sendPacket(any(Packet.class))).thenThrow(new IOException("expected"));
@@ -412,6 +484,7 @@ class MavlinkProtocolFlowCoverageTest {
     byte[] raw = new byte[]{1, 2, 3};
 
     assertTrue(fixture.protocol.processPacket(frame, "HEARTBEAT", raw, "127.0.0.1:14550"));
+    verify(fixture.endPoint, never()).sendPacket(any(Packet.class));
 
     ArgumentCaptor<Message> messageCaptor = ArgumentCaptor.forClass(Message.class);
     verify(destination).storeMessage(messageCaptor.capture());

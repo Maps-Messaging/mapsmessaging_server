@@ -17,6 +17,26 @@ import static org.mockito.Mockito.*;
 class MavlinkHeartbeatEmitterTest {
 
   @Test
+  void heartbeatUsesUpdatedIdentityAndStopsWhenBothIdsAreRemoved() throws Exception {
+    EndPoint endpoint = mock(EndPoint.class);
+    MavlinkConfigDTO config = config();
+    AtomicInteger sequence = new AtomicInteger();
+    MavlinkHeartbeatEmitter emitter = new MavlinkHeartbeatEmitter(sequence, endpoint, config, null);
+    config.setSystemId(12);
+    config.setComponentId(34);
+    emitter.run();
+    config.setSystemId(null);
+    config.setComponentId(null);
+    emitter.run();
+
+    ArgumentCaptor<Packet> packet = ArgumentCaptor.forClass(Packet.class);
+    verify(endpoint).sendPacket(packet.capture());
+    assertEquals(12, packet.getValue().get(5) & 0xff);
+    assertEquals(34, packet.getValue().get(6) & 0xff);
+    assertEquals(1, sequence.get());
+  }
+
+  @Test
   void constructorRejectsMissingRequiredDependencies() {
     MavlinkConfigDTO config = config();
 

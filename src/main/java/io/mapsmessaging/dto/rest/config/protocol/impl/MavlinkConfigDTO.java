@@ -22,7 +22,7 @@ public class MavlinkConfigDTO extends ProtocolConfigDTO {
   @Schema(
       description =
           "Local MAVLink system id used by this protocol instance when it originates MAVLink frames, such as heartbeats or outbound commands. "
-              + "If null, this MAVLink interface is listen-only and does not originate MAVLink traffic.",
+              + "Set both systemId and componentId or omit both for listen-only mode.",
       example = "255",
       minimum = "1",
       maximum = "255",
@@ -34,7 +34,7 @@ public class MavlinkConfigDTO extends ProtocolConfigDTO {
   @Schema(
       description =
           "Local MAVLink component id used by this protocol instance when it originates MAVLink frames, such as heartbeats or outbound commands. "
-              + "If null, this MAVLink interface is listen-only and does not originate MAVLink traffic.",
+              + "Set both systemId and componentId or omit both for listen-only mode.",
       example = "190",
       minimum = "1",
       maximum = "255",
@@ -43,8 +43,18 @@ public class MavlinkConfigDTO extends ProtocolConfigDTO {
   )
   protected Integer componentId;
 
-  public boolean hasLocalMavlinkIdentity() {
-    return systemId != null && systemId >= 1 && componentId != null && componentId >= 1;
+  public synchronized boolean hasLocalMavlinkIdentity() {
+    return systemId != null && systemId >= 1 && systemId <= 255 && componentId != null && componentId >= 1 && componentId <= 255;
+  }
+
+  public synchronized boolean matchesLocalMavlinkIdentity(int system, int component) {
+    return hasLocalMavlinkIdentity() && systemId == system && componentId == component;
+  }
+
+  public void validateLocalMavlinkIdentity() {
+    if ((systemId != null || componentId != null) && !hasLocalMavlinkIdentity()) {
+      throw new IllegalArgumentException("Configure both MAVLink systemId and componentId in 1..255 or omit both for listen-only mode");
+    }
   }
 
   @Schema(

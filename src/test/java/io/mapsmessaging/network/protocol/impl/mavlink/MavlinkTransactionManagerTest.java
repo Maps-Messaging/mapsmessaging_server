@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -18,6 +19,7 @@ import io.mapsmessaging.logging.ServerLogMessages;
 import com.google.gson.JsonObject;
 import io.mapsmessaging.mavlink.ProcessedFrame;
 import io.mapsmessaging.mavlink.message.Frame;
+import io.mapsmessaging.dto.rest.config.protocol.impl.MavlinkConfigDTO;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -26,6 +28,48 @@ import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 class MavlinkTransactionManagerTest {
+
+  private static MavlinkConfigDTO activeConfig() {
+    MavlinkConfigDTO config = new MavlinkConfigDTO();
+    config.setSystemId(255);
+    config.setComponentId(190);
+    return config;
+  }
+
+  @Test
+  void listenOnlyRejectsCommandsAndMissionsWithoutStartingTransactions() throws Exception {
+    List<JsonObject> sent = new ArrayList<>();
+    List<JsonObject> statuses = new ArrayList<>();
+    try (MavlinkTransactionManager manager = manager(sent, statuses, new MavlinkConfigDTO())) {
+      manager.submitNative(request("command", packet(76)), "127.0.0.1:14550");
+      JsonObject count = packet(44);
+      count.getAsJsonObject("payload").addProperty("count", 1);
+      JsonObject item = packet(73);
+      item.getAsJsonObject("payload").addProperty("seq", 0);
+      manager.submitNative(request("mission", count, item), "127.0.0.1:14550");
+      assertTrue(sent.isEmpty());
+      assertEquals(List.of("REJECTED", "REJECTED"), statuses.stream().map(status -> status.get("status").getAsString()).toList());
+      assertNull(activeTransaction(manager));
+    }
+  }
+
+  @Test
+  void retryStopsIfLocalIdentityIsRemovedOrReplaced() throws Exception {
+    for (boolean disable : List.of(true, false)) {
+      List<JsonObject> sent = new ArrayList<>();
+      List<JsonObject> statuses = new ArrayList<>();
+      MavlinkConfigDTO config = activeConfig();
+      try (MavlinkTransactionManager manager = manager(sent, statuses, config)) {
+        manager.submitNative(request("command", packet(76)), "127.0.0.1:14550");
+        config.setSystemId(disable ? null : 12);
+        config.setComponentId(disable ? null : 34);
+        triggerTimeout(manager);
+        assertEquals(1, sent.size());
+        assertEquals("FAILED", statuses.getLast().get("status").getAsString());
+        assertNull(activeTransaction(manager));
+      }
+    }
+  }
 
   @Test
   void transactionDiagnosticsHaveCentralizedSeverityAndCorrectParameterCounts() {
@@ -281,7 +325,7 @@ class MavlinkTransactionManagerTest {
       throw new IllegalStateException("simulated status destination failure");
     };
     try (MavlinkTransactionManager manager = new MavlinkTransactionManager(
-        (packet, destination) -> sent.add(packet.deepCopy()), failingPublisher, "/status", 1, 255, 190)) {
+        (packet, destination) -> sent.add(packet.deepCopy()), failingPublisher, "/status", 1, activeConfig())) {
       assertDoesNotThrow(() -> manager.submitNative(request("publish-failure", packet(0)), "127.0.0.1:14550"));
       assertEquals(1, sent.size());
       assertDoesNotThrow(() -> manager.submitNative(request("next-packet", packet(0)), "127.0.0.1:14550"));
@@ -295,7 +339,7 @@ class MavlinkTransactionManagerTest {
     try (MavlinkTransactionManager manager = new MavlinkTransactionManager(
         (packet, destination) -> sent.add(packet.deepCopy()), (topic, status) -> {
           throw new AssertionError("No topic: status publisher should not be called");
-        }, null, 1, 255, 190)) {
+        }, null, 1, activeConfig())) {
       manager.submitNative(request("no-topic", packet(0)), "127.0.0.1:14550");
       assertEquals(1, sent.size());
     }
@@ -389,7 +433,7 @@ class MavlinkTransactionManagerTest {
     List<JsonObject> statuses = new ArrayList<>();
     try (MavlinkTransactionManager manager = new MavlinkTransactionManager(
         (message, destination) -> { throw new java.io.IOException("simulated endpoint failure"); },
-        (topic, status) -> statuses.add(status.deepCopy()), "/status", 1, 255, 190)) {
+        (topic, status) -> statuses.add(status.deepCopy()), "/status", 1, activeConfig())) {
       manager.submitNative(request("send-failed", packet(76)), "127.0.0.1:14550");
       assertEquals("FAILED", statuses.getLast().get("status").getAsString());
       assertTrue(statuses.getLast().get("reason").getAsString().contains("simulated endpoint failure"));
@@ -505,7 +549,7 @@ class MavlinkTransactionManagerTest {
     List<JsonObject> statuses = new ArrayList<>();
     try (MavlinkTransactionManager manager = new MavlinkTransactionManager(
         (message, destination) -> sent.add(message.deepCopy()), (topic, status) -> statuses.add(status.deepCopy()),
-        "/status", 1, 255, 190, true)) {
+        "/status", 1, activeConfig(), true)) {
       manager.submitNative(request("peer-check", packet(76)), "127.0.0.1:14550");
       manager.onFrame(inbound(77, 1, 1, Map.of("command", 400, "result", 0)), "127.0.0.2:14550");
       assertEquals("WAITING_FOR_ACK", statuses.getLast().get("status").getAsString());
@@ -582,7 +626,7 @@ class MavlinkTransactionManagerTest {
     List<JsonObject> statuses = new ArrayList<>();
     try (MavlinkTransactionManager manager = new MavlinkTransactionManager(
         (message, destination) -> sent.add(message.deepCopy()), (topic, status) -> statuses.add(status.deepCopy()),
-        "/status", 1, 255, 190, true)) {
+        "/status", 1, activeConfig(), true)) {
       manager.submitNative(request("peer-format", packet(76)), "127.0.0.1:14550");
       manager.onFrame(inbound(77, 1, 1, Map.of("command", 400, "result", 0)), "/127.0.0.1:14550");
       assertEquals("COMPLETED", statuses.getLast().get("status").getAsString());
@@ -991,10 +1035,14 @@ class MavlinkTransactionManagerTest {
 
   private static MavlinkTransactionManager manager(
       List<JsonObject> sent, List<JsonObject> statuses) {
+    return manager(sent, statuses, activeConfig());
+  }
+
+  private static MavlinkTransactionManager manager(List<JsonObject> sent, List<JsonObject> statuses, MavlinkConfigDTO config) {
     return new MavlinkTransactionManager(
         (message, address) -> sent.add(message.deepCopy()),
         (topic, status) -> statuses.add(status.deepCopy()),
-        "/mavlink/outbound/transactions", 1, 255, 190);
+        "/mavlink/outbound/transactions", 1, config);
   }
 
   private static JsonObject request(String id, JsonObject... packets) {

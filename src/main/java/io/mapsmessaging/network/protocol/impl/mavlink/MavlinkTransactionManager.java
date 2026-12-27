@@ -30,6 +30,7 @@ import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import io.mapsmessaging.dto.rest.config.protocol.impl.MavlinkConfigDTO;
 import io.mapsmessaging.logging.Logger;
 import io.mapsmessaging.logging.LoggerFactory;
 import io.mapsmessaging.mavlink.ProcessedFrame;
@@ -86,25 +87,23 @@ final class MavlinkTransactionManager implements AutoCloseable {
   private final MavlinkStatusPublisher statusPublisher;
   private final String defaultStatusTopic;
   private final int targetSystem;
-  private final int localSystem;
-  private final int localComponent;
+  private final MavlinkConfigDTO localIdentity;
   private final boolean verifySourceAddress;
   private final Map<String, MavlinkTerminalResult> recentResults = new LinkedHashMap<>();
   private MavlinkTransaction active;
   private boolean closed;
 
-  MavlinkTransactionManager(MavlinkWireSender wireSender, MavlinkStatusPublisher statusPublisher, String defaultStatusTopic, int targetSystem, int localSystem, int localComponent) {
-    this(wireSender, statusPublisher, defaultStatusTopic, targetSystem, localSystem, localComponent, false);
+  MavlinkTransactionManager(MavlinkWireSender wireSender, MavlinkStatusPublisher statusPublisher, String defaultStatusTopic, int targetSystem, MavlinkConfigDTO localIdentity) {
+    this(wireSender, statusPublisher, defaultStatusTopic, targetSystem, localIdentity, false);
   }
 
-  MavlinkTransactionManager(MavlinkWireSender wireSender, MavlinkStatusPublisher statusPublisher, String defaultStatusTopic, int targetSystem, int localSystem,
-      int localComponent, boolean verifySourceAddress) {
+  MavlinkTransactionManager(MavlinkWireSender wireSender, MavlinkStatusPublisher statusPublisher, String defaultStatusTopic, int targetSystem, MavlinkConfigDTO localIdentity,
+      boolean verifySourceAddress) {
     this.wireSender = Objects.requireNonNull(wireSender);
     this.statusPublisher = Objects.requireNonNull(statusPublisher);
     this.defaultStatusTopic = defaultStatusTopic;
     this.targetSystem = targetSystem;
-    this.localSystem = localSystem;
-    this.localComponent = localComponent;
+    this.localIdentity = Objects.requireNonNull(localIdentity);
     this.verifySourceAddress = verifySourceAddress;
   }
 
@@ -250,6 +249,15 @@ final class MavlinkTransactionManager implements AutoCloseable {
   }
 
   private MavlinkTransaction prepare(JsonObject request, String destination, String topic, String id, String operation) {
+    int localSystem;
+    int localComponent;
+    synchronized (localIdentity) {
+      if (!localIdentity.hasLocalMavlinkIdentity()) {
+        throw new IllegalArgumentException("MAVLink endpoint is listen-only");
+      }
+      localSystem = localIdentity.getSystemId();
+      localComponent = localIdentity.getComponentId();
+    }
     List<JsonObject> messages = parseMessages(request);
     prependMissionCount(messages, operation);
     JsonObject firstPayload = messages.getFirst().getAsJsonObject(PAYLOAD_KEY);
@@ -476,6 +484,9 @@ final class MavlinkTransactionManager implements AutoCloseable {
 
   private void send(MavlinkTransaction transaction, int index) {
     try {
+      if (!localIdentity.matchesLocalMavlinkIdentity(transaction.localSystem, transaction.localComponent)) {
+        throw new IllegalStateException("MAVLink local identity changed during transaction");
+      }
       wireSender.send(transaction.messages.get(index).deepCopy(), transaction.destination);
       transaction.lastSent = transaction.messages.get(index).deepCopy();
       transaction.lastIndex = index;
