@@ -12,10 +12,12 @@ steps:
 
   - wait
   - trigger: "091-maps-digital-twin-snapshot-build"
+  - wait
+  - trigger: "092-maps-digital-twin-workbench-snapshot-build"
+  - trigger: "093-digital-twin-adapter-snapshot-build"
 
   - wait
   - trigger: "095-maps-apps-packaging"
-  - trigger: "095-drone-build-and-package"
   - trigger: "100-server-3rd-party-extensions-snapshot"
     build:
       message: "${BUILDKITE_MESSAGE}"
