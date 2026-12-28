@@ -589,36 +589,6 @@
           </execution>
         </executions>
       </plugin>
-
-
-      <!-- replace the data directory in the test to move it into the target directory -->
-      <plugin>
-        <groupId>com.google.code.maven-replacer-plugin</groupId>
-        <artifactId>replacer</artifactId>
-        <version>1.5.3</version>
-        <executions>
-          <execution>
-            <phase>generate-sources</phase>
-            <goals>
-              <goal>replace</goal>
-            </goals>
-          </execution>
-        </executions>
-        <configuration>
-          <basedir>src/test/resources</basedir>
-          <includes>
-            <include>DestinationManager.props</include>
-            <include>log4j2.xml</include>
-          </includes>
-          <regex>false</regex>
-          <replacements>
-            <replacement>
-              <token>__TARGET_DIR__</token>
-              <value>./target</value>
-            </replacement>
-          </replacements>
-        </configuration>
-      </plugin>
       <plugin>
         <groupId>org.owasp</groupId>
         <artifactId>dependency-check-maven</artifactId>
