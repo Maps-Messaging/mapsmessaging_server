@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.Answers;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -118,30 +119,28 @@ class MavlinkProtocolHeaderCoverageTest {
   }
 
   @Test
-  void overrideSequenceCreatesHeaderWithoutLocalIdentity() throws Exception {
+  void listenOnlyRejectsTransmissionBeforeCreatingHeader() throws Exception {
     Fixture fixture = fixture();
     JsonObject input = new JsonObject();
 
-    invoke(fixture.protocol, "overrideSequence", new Class<?>[] {JsonObject.class}, input);
-
-    JsonObject header = input.getAsJsonObject("header");
-    assertNotNull(header);
-    assertEquals(0, header.get("sequence").getAsInt());
-    assertFalse(header.has("systemId"));
-    assertFalse(header.has("componentId"));
+    assertThrows(IllegalStateException.class, () -> invoke(fixture.protocol, "sendTransactionFrame",
+        new Class<?>[] {JsonObject.class, String.class}, input, "127.0.0.1:14550"));
+    assertFalse(input.has("header"));
   }
 
-  @Test
-  void overrideSequenceAppliesConfiguredLocalIdentity() throws Exception {
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void overrideSequenceAppliesConfiguredLocalIdentity(boolean existingHeader) throws Exception {
     Fixture fixture = fixture();
     fixture.config.setSystemId(255);
     fixture.config.setComponentId(190);
     setField(fixture.protocol, MavlinkProtocol.class, "sequenceCounter", new AtomicInteger(17));
-    JsonObject input = JsonParser.parseString(
-        "{\"header\":{\"sequence\":99,\"systemId\":1,\"componentId\":2}}")
-        .getAsJsonObject();
+    JsonObject input = existingHeader
+        ? JsonParser.parseString("{\"header\":{\"sequence\":99,\"systemId\":1,\"componentId\":2}}").getAsJsonObject()
+        : new JsonObject();
 
-    invoke(fixture.protocol, "overrideSequence", new Class<?>[] {JsonObject.class}, input);
+    invoke(fixture.protocol, "overrideSequence", new Class<?>[] {JsonObject.class, int.class, int.class},
+        input, fixture.config.getSystemId(), fixture.config.getComponentId());
 
     JsonObject header = input.getAsJsonObject("header");
     assertEquals(17, header.get("sequence").getAsInt());
