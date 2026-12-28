@@ -9,12 +9,15 @@ package io.mapsmessaging.network.protocol.impl.mavlink;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 import com.google.gson.JsonArray;
+import io.mapsmessaging.config.protocol.impl.MavlinkConfig;
+import io.mapsmessaging.configuration.ConfigurationProperties;
 import io.mapsmessaging.logging.ServerLogMessages;
 import com.google.gson.JsonObject;
 import io.mapsmessaging.mavlink.ProcessedFrame;
@@ -25,6 +28,7 @@ import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 class MavlinkTransactionManagerTest {
@@ -490,7 +494,224 @@ class MavlinkTransactionManagerTest {
   }
 
   @Test
-  void lostFinalMissionAckTimesOutWithoutResendingLastItem() throws Exception {
+  void serialVehiclesUseIndependentPoliciesAndIgnorePeripheralHeartbeats() throws Exception {
+    List<JsonObject> sent = new ArrayList<>();
+    MavlinkConfigDTO config = activeConfig();
+    config.setMissionTransferPolicies(Map.of("px4", Map.of("missionFinalAckRetries", 2)));
+    try (MavlinkTransactionManager manager = new MavlinkTransactionManager((message, address) -> sent.add(message),
+        (topic, status) -> {}, "status", 0, config)) {
+      manager.onFrame(inbound(0, 1, 100, Map.of("autopilot", 8)));
+      manager.onFrame(inbound(0, 1, 1, Map.of("autopilot", 3)));
+      manager.onFrame(inbound(0, 2, 1, Map.of("autopilot", 12)));
+      manager.onFrame(inbound(0, 1, 100, Map.of("autopilot", 8)));
+      manager.onFrame(inbound(0, 1, 101, Map.of()));
+      manager.submitNative(singleItemMission("ardu", 1), "serial");
+      manager.onFrame(inbound(51, 1, 1, Map.of("seq", 0)));
+      triggerTimeout(manager);
+      assertNull(activeTransaction(manager));
+      assertEquals(2, sent.size());
+
+      manager.submitNative(singleItemMission("px4", 2), "serial");
+      manager.onFrame(inbound(51, 2, 1, Map.of("seq", 0)));
+      triggerTimeout(manager);
+      triggerTimeout(manager);
+      triggerTimeout(manager);
+      assertNull(activeTransaction(manager));
+      assertEquals(6, sent.size());
+    }
+  }
+
+  @Test
+  void heartbeatAndConfigurationChangesOnlyAffectSubsequentUploads() throws Exception {
+    MavlinkConfigDTO config = activeConfig();
+    try (MavlinkTransactionManager manager = manager(new ArrayList<>(), new ArrayList<>(), config)) {
+      manager.submitNative(singleItemMission("generic", 1), "serial");
+      manager.onFrame(inbound(0, 1, 1, Map.of("autopilot", 3)));
+      config.setMissionTransferPolicies(Map.of("ardupilot", Map.of("missionFinalAckRetries", 1, "missionAckTimeoutMillis", 7000)));
+      config.setMissionCountRetries(2);
+      MavlinkTransaction first = (MavlinkTransaction) activeTransaction(manager);
+      assertEquals(new MavlinkMissionTransferPolicy(5000, 6, 5), first.missionPolicy);
+      manager.onFrame(inbound(51, 1, 1, Map.of("seq", 0)));
+      triggerTimeout(manager);
+      manager.onFrame(inbound(47, 1, 1, Map.of("type", 0)));
+      manager.submitNative(singleItemMission("configured", 1), "serial");
+      MavlinkTransaction second = (MavlinkTransaction) activeTransaction(manager);
+      assertEquals(new MavlinkMissionTransferPolicy(7000, 2, 1), second.missionPolicy);
+      manager.onFrame(inbound(51, 1, 1, Map.of("seq", 0)));
+      triggerTimeout(manager);
+      assertEquals(1, second.finalAckRetries);
+      triggerTimeout(manager);
+      assertNull(activeTransaction(manager));
+    }
+  }
+
+  @Test
+  void invalidSequenceDoesNotReplaceTheScheduledDeadline() throws Exception {
+    List<JsonObject> statuses = new ArrayList<>();
+    try (MavlinkTransactionManager manager = manager(new ArrayList<>(), statuses)) {
+      manager.submitNative(singleItemMission("deadline", 1), "serial");
+      Object active = activeTransaction(manager);
+      long generation = transactionGeneration(active);
+      for (int i = 0; i < 10; i++) {
+        manager.onFrame(inbound(47, 1, 1, Map.of("type", 13)));
+      }
+      assertEquals(generation, transactionGeneration(active));
+      invokeTimeout(manager, active, generation);
+      assertEquals(1, statuses.getLast().get("retryCount").getAsInt());
+    }
+  }
+
+  @Test
+  void nestedMissionPoliciesRoundTripAndRejectInvalidOverrides() {
+    ConfigurationProperties settings = new ConfigurationProperties();
+    settings.put("missionCountRetries", "3");
+    ConfigurationProperties policies = new ConfigurationProperties();
+    policies.put("px4", settings);
+    ConfigurationProperties input = new ConfigurationProperties();
+    input.put("missionTransferPolicies", policies);
+    MavlinkConfig config = new MavlinkConfig(input);
+    MavlinkConfig restored = new MavlinkConfig(config.toConfigurationProperties());
+    assertEquals(new MavlinkMissionTransferPolicy(5000, 3, 5), MavlinkMissionTransferPolicy.resolve(restored, MavlinkAutopilot.PX4));
+    assertEquals(new MavlinkMissionTransferPolicy(5000, 6, 0), MavlinkMissionTransferPolicy.resolve(restored, MavlinkAutopilot.ARDUPILOT));
+    MavlinkConfigDTO update = new MavlinkConfigDTO();
+    update.setMissionTransferPolicies(Map.of("px4", Map.of("missionAckTimeoutMillis", 0)));
+    assertThrows(IllegalArgumentException.class, () -> restored.update(update));
+    update.setMissionTransferPolicies(Map.of("px4", Map.of("unknown", 1)));
+    assertThrows(IllegalArgumentException.class, () -> restored.update(update));
+    update.setMissionTransferPolicies(Map.of("unknown", Map.of()));
+    assertThrows(IllegalArgumentException.class, () -> restored.update(update));
+    update.setMissionTransferPolicies(Map.of("px4", Map.of("missionCountRetries", -1)));
+    assertThrows(IllegalArgumentException.class, () -> restored.update(update));
+    assertEquals(config.getMissionTransferPolicies(), restored.getMissionTransferPolicies());
+    update.setMissionTransferPolicies(Map.of("generic", Map.of("missionFinalAckRetries", 0)));
+    assertTrue(restored.update(update));
+    assertEquals(new MavlinkMissionTransferPolicy(5000, 6, 0), MavlinkMissionTransferPolicy.resolve(restored, MavlinkAutopilot.GENERIC));
+  }
+
+  private static JsonObject singleItemMission(String id, int system) {
+    JsonObject item = packet(73);
+    item.getAsJsonObject("payload").addProperty("seq", 0);
+    item.getAsJsonObject("payload").addProperty("target_system", system);
+    return request(id, item);
+  }
+
+  @Test
+  void missionUploadSettingsRoundTripAndValidateBeforeUpdate() {
+    MavlinkConfig config = new MavlinkConfig(new ConfigurationProperties());
+    assertEquals(5000, config.getMissionAckTimeoutMillis());
+    assertEquals(6, config.getMissionCountRetries());
+    assertEquals(5, config.getMissionFinalAckRetries());
+    MavlinkConfigDTO update = new MavlinkConfigDTO();
+    update.setMissionAckTimeoutMillis(7500);
+    update.setMissionCountRetries(2);
+    update.setMissionFinalAckRetries(0);
+    assertTrue(config.update(update));
+    MavlinkConfig restored = new MavlinkConfig(config.toConfigurationProperties());
+    assertEquals(7500, restored.getMissionAckTimeoutMillis());
+    assertEquals(2, restored.getMissionCountRetries());
+    assertEquals(0, restored.getMissionFinalAckRetries());
+    update.setMissionAckTimeoutMillis(0);
+    assertThrows(IllegalArgumentException.class, () -> config.update(update));
+    assertEquals(7500, config.getMissionAckTimeoutMillis());
+    update.setMissionAckTimeoutMillis(5000);
+    update.setMissionFinalAckRetries(-1);
+    assertThrows(IllegalArgumentException.class, () -> config.update(update));
+  }
+
+  @Test
+  void configuredUploadTimeoutAndDisabledCountRetriesApplyBeforeFirstRequest() throws Exception {
+    List<JsonObject> sent = new ArrayList<>();
+    List<JsonObject> statuses = new ArrayList<>();
+    MavlinkConfigDTO config = activeConfig();
+    config.setMissionAckTimeoutMillis(30000);
+    config.setMissionCountRetries(0);
+    try (MavlinkTransactionManager manager = manager(sent, statuses, config)) {
+      JsonObject count = packet(44);
+      count.getAsJsonObject("payload").addProperty("count", 1);
+      JsonObject item = packet(73);
+      item.getAsJsonObject("payload").addProperty("seq", 0);
+      manager.submitNative(request("count-timeout", count, item), "127.0.0.1:14550");
+      MavlinkTransaction active = (MavlinkTransaction) activeTransaction(manager);
+      long delay = active.future.getDelay(TimeUnit.MILLISECONDS);
+      assertTrue(delay > 5000 && delay <= 30000);
+      triggerTimeout(manager);
+      assertEquals(1, sent.size());
+      assertEquals("TIMED_OUT", statuses.getLast().get("status").getAsString());
+    }
+  }
+
+  @Test
+  void finalAckRetryUsesFinalSequenceAndIndependentBudget() throws Exception {
+    List<JsonObject> sent = new ArrayList<>();
+    List<JsonObject> statuses = new ArrayList<>();
+    MavlinkConfigDTO config = activeConfig();
+    config.setMissionCountRetries(1);
+    config.setMissionFinalAckRetries(1);
+    try (MavlinkTransactionManager manager = manager(sent, statuses, config)) {
+      JsonObject count = packet(44);
+      count.getAsJsonObject("payload").addProperty("count", 2);
+      JsonObject first = packet(73);
+      first.getAsJsonObject("payload").addProperty("seq", 0);
+      JsonObject last = packet(73);
+      last.getAsJsonObject("payload").addProperty("seq", 1);
+      manager.submitNative(request("recover", count, first, last), "127.0.0.1:14550");
+      triggerTimeout(manager);
+      for (int sequence : List.of(0, 1, 0)) {
+        manager.onFrame(inbound(51, 1, 1, Map.of("seq", sequence)));
+      }
+      assertEquals(first, sent.getLast());
+      triggerTimeout(manager);
+      assertEquals(last, sent.getLast());
+      assertEquals(6, sent.size());
+      manager.onFrame(inbound(47, 1, 1, Map.of("type", 0)));
+      assertEquals("COMPLETED", statuses.getLast().get("status").getAsString());
+      assertNull(activeTransaction(manager));
+    }
+  }
+
+  @Test
+  void finalAckRecoveryCanBeDisabledAndExcludesFenceAndRally() throws Exception {
+    for (int type : List.of(0, 1, 2)) {
+      List<JsonObject> sent = new ArrayList<>();
+      List<JsonObject> statuses = new ArrayList<>();
+      MavlinkConfigDTO config = activeConfig();
+      config.setMissionFinalAckRetries(type == 0 ? 0 : 5);
+      try (MavlinkTransactionManager manager = manager(sent, statuses, config)) {
+        JsonObject count = packet(44);
+        count.getAsJsonObject("payload").addProperty("count", 1);
+        count.getAsJsonObject("payload").addProperty("mission_type", type);
+        JsonObject item = packet(73);
+        item.getAsJsonObject("payload").addProperty("seq", 0);
+        item.getAsJsonObject("payload").addProperty("mission_type", type);
+        manager.submitNative(request("disabled", count, item), "127.0.0.1:14550");
+        manager.onFrame(inbound(51, 1, 1, Map.of("seq", 0, "mission_type", type)));
+        triggerTimeout(manager);
+        assertEquals(2, sent.size());
+        assertEquals("TIMED_OUT", statuses.getLast().get("status").getAsString());
+      }
+    }
+  }
+
+  @Test
+  void errorOnResentFinalItemLeavesOutcomeUnknown() throws Exception {
+    List<JsonObject> sent = new ArrayList<>();
+    List<JsonObject> statuses = new ArrayList<>();
+    try (MavlinkTransactionManager manager = manager(sent, statuses)) {
+      JsonObject count = packet(44);
+      count.getAsJsonObject("payload").addProperty("count", 1);
+      JsonObject item = packet(73);
+      item.getAsJsonObject("payload").addProperty("seq", 0);
+      manager.submitNative(request("ambiguous", count, item), "127.0.0.1:14550");
+      manager.onFrame(inbound(51, 1, 1, Map.of("seq", 0)));
+      triggerTimeout(manager);
+      manager.onFrame(inbound(47, 1, 1, Map.of("type", 1)));
+      assertEquals("TIMED_OUT", statuses.getLast().get("status").getAsString());
+      assertTrue(statuses.getLast().get("reason").getAsString().contains("unknown"));
+    }
+  }
+
+  @Test
+  void lostFinalMissionAckRetriesFiveTimesThenIgnoresLateAck() throws Exception {
     List<JsonObject> sent = new ArrayList<>();
     List<JsonObject> statuses = new ArrayList<>();
     try (MavlinkTransactionManager manager = manager(sent, statuses)) {
@@ -501,9 +722,13 @@ class MavlinkTransactionManagerTest {
       manager.submitNative(request("final-ack-lost", count, item), "127.0.0.1:14550");
       manager.onFrame(inbound(51, 1, 1, Map.of("seq", 0, "mission_type", 0)));
 
+      for (int retry = 1; retry <= 5; retry++) {
+        triggerTimeout(manager);
+        assertEquals(item, sent.getLast());
+        assertEquals(retry, statuses.getLast().get("retryCount").getAsInt());
+      }
       triggerTimeout(manager);
-      assertEquals(2, sent.size());
-      assertEquals(73, sent.getLast().getAsJsonObject("header").get("messageId").getAsInt());
+      assertEquals(7, sent.size());
       assertEquals("TIMED_OUT", statuses.getLast().get("status").getAsString());
       assertEquals(1, statuses.getLast().get("requestedItems").getAsInt());
       assertTrue(statuses.getLast().get("reason").getAsString().contains("unknown"));

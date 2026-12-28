@@ -5,6 +5,8 @@ import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Schema;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
@@ -51,6 +53,29 @@ public class MavlinkConfigDTO extends ProtocolConfigDTO {
     return hasLocalMavlinkIdentity() && systemId == system && componentId == component;
   }
 
+  @Schema(description = "Optional mission upload overrides by autopilot (px4, ardupilot, generic). ArduPilot defaults to zero final ACK retries.")
+  protected Map<String, Map<String, Integer>> missionTransferPolicies = Map.of();
+
+  public void validateMissionUploadSettings() {
+    if (missionAckTimeoutMillis <= 0 || missionCountRetries < 0 || missionFinalAckRetries < 0) {
+      throw new IllegalArgumentException("MAVLink mission timeout must be positive and retry counts must be non-negative");
+    }
+    if (missionTransferPolicies == null) {
+      throw new IllegalArgumentException("Expected MAVLink mission transfer policies");
+    }
+    missionTransferPolicies.forEach((name, settings) -> {
+      if (!Set.of("px4", "ardupilot", "generic").contains(name) || settings == null) {
+        throw new IllegalArgumentException("Invalid MAVLink mission transfer policy " + name);
+      }
+      settings.forEach((key, value) -> {
+        if (value == null || !Set.of("missionAckTimeoutMillis", "missionCountRetries", "missionFinalAckRetries").contains(key)
+            || value < 0 || ("missionAckTimeoutMillis".equals(key) && value == 0)) {
+          throw new IllegalArgumentException("Invalid MAVLink mission setting " + name + "." + key);
+        }
+      });
+    });
+  }
+
   public void validateLocalMavlinkIdentity() {
     if ((systemId != null || componentId != null) && !hasLocalMavlinkIdentity()) {
       throw new IllegalArgumentException("Configure both MAVLink systemId and componentId in 1..255 or omit both for listen-only mode");
@@ -78,6 +103,15 @@ public class MavlinkConfigDTO extends ProtocolConfigDTO {
       nullable = true
   )
   protected String dialectName = "";
+
+  @Schema(description = "Milliseconds to wait for a mission item request or final acknowledgement.", minimum = "1", defaultValue = "5000")
+  protected int missionAckTimeoutMillis = 5000;
+
+  @Schema(description = "Retries of MISSION_COUNT before the first item request.", minimum = "0", defaultValue = "6")
+  protected int missionCountRetries = 6;
+
+  @Schema(description = "Final mission item retries when the acknowledgement is missing. Zero disables recovery.", minimum = "0", defaultValue = "5")
+  protected int missionFinalAckRetries = 5;
 
   @Schema(
       description = "Idle session timeout in seconds. The session is closed if no MAVLink traffic is received within this period.",

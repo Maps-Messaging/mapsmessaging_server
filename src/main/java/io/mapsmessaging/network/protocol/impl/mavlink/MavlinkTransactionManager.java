@@ -90,6 +90,7 @@ final class MavlinkTransactionManager implements AutoCloseable {
   private final MavlinkConfigDTO localIdentity;
   private final boolean verifySourceAddress;
   private final Map<String, MavlinkTerminalResult> recentResults = new LinkedHashMap<>();
+  private final Map<Integer, MavlinkAutopilot> autopilots = new LinkedHashMap<>();
   private MavlinkTransaction active;
   private boolean closed;
 
@@ -269,8 +270,10 @@ final class MavlinkTransactionManager implements AutoCloseable {
     }
 
     validateOperationMessages(messages, operation, system, component);
+    MavlinkMissionTransferPolicy policy = MISSION_UPLOAD_OPERATION.equals(operation)
+        ? MavlinkMissionTransferPolicy.resolve(localIdentity, autopilots.getOrDefault(system, MavlinkAutopilot.GENERIC)) : null;
     MavlinkTransaction transaction = new MavlinkTransaction(id, topic, operation, destination, List.copyOf(messages), system, component,
-        integer(firstPayload, "mission_type", 0), localSystem, localComponent);
+        integer(firstPayload, "mission_type", 0), localSystem, localComponent, policy);
     configureExpectedResponses(transaction, messages, operation);
     return transaction;
   }
@@ -374,9 +377,19 @@ final class MavlinkTransactionManager implements AutoCloseable {
   }
 
   synchronized void onFrame(ProcessedFrame received, String sourceAddress) {
+    if (closed || received == null || !received.isValid()) {
+      return;
+    }
+    if (received.getFrame().getMessageId() == 0) {
+      int system = received.getFrame().getSystemId();
+      int autopilot = integer(received.getFields(), "autopilot", -1);
+      // Components such as cameras report MAV_AUTOPILOT_INVALID (8). Keep the flight controller's identity.
+      if (system > 0 && (targetSystem == 0 || targetSystem == system) && autopilot >= 0 && autopilot != 8) {
+        autopilots.put(system, MavlinkAutopilot.fromHeartbeat(autopilot));
+      }
+    }
     MavlinkTransaction transaction = active;
-    if (transaction == null || received == null || !received.isValid()
-        || (verifySourceAddress && !samePeer(transaction.destination, sourceAddress))) {
+    if (transaction == null || (verifySourceAddress && !samePeer(transaction.destination, sourceAddress))) {
       return;
     }
     int sourceSystem = received.getFrame().getSystemId();
@@ -461,12 +474,14 @@ final class MavlinkTransactionManager implements AutoCloseable {
         && integer(received.getFields(), "mission_type", 0) == transaction.missionType) {
       transaction.lastResponse = responseEvidence(received);
       int result = integer(received.getFields(), "type", -1);
-      if (result == 13) { // MAV_MISSION_INVALID_SEQUENCE: out-of-order requests are recoverable.
-        scheduleTimeout(transaction);
+      if (result == 13) { // Await the corrected request without extending the current deadline.
         return;
       }
       if (result == 0 && transaction.requested.cardinality() == transaction.messages.size() - 1) {
         finish(transaction, COMPLETED_STATUS, null);
+      } else if (result == 1 && transaction.finalAckRetries > 0) {
+        // ArduPilot may reject a duplicate final item after committing the original upload.
+        finish(transaction, TIMED_OUT_STATUS, "Final mission item retry rejected; upload outcome unknown");
       } else if (result == 0) {
         finish(transaction, FAILED_STATUS, "Mission accepted before every item was requested");
       } else {
@@ -508,14 +523,21 @@ final class MavlinkTransactionManager implements AutoCloseable {
       transaction.future.cancel(false);
     }
     long generation = ++transaction.generation;
-    transaction.future = SimpleTaskScheduler.getInstance().schedule(() -> timeout(transaction, generation), DEFAULT_ACK_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS);
+    long timeoutMillis = MISSION_UPLOAD_OPERATION.equals(transaction.operation) ? transaction.missionPolicy.ackTimeoutMillis() : DEFAULT_ACK_TIMEOUT_MILLIS;
+    transaction.future = SimpleTaskScheduler.getInstance().schedule(() -> timeout(transaction, generation), timeoutMillis, TimeUnit.MILLISECONDS);
   }
 
   private synchronized void timeout(MavlinkTransaction transaction, long generation) {
     if (active != transaction || transaction.generation != generation) {
       return;
     }
-    if (transaction.retries >= DEFAULT_MAX_RETRIES) {
+    boolean upload = MISSION_UPLOAD_OPERATION.equals(transaction.operation);
+    if (upload && !transaction.requested.isEmpty()) {
+      retryFinalAck(transaction);
+      return;
+    }
+    int limit = upload ? transaction.missionPolicy.countRetries() : DEFAULT_MAX_RETRIES;
+    if (transaction.retries >= limit) {
       finish(transaction, TIMED_OUT_STATUS, "MAVLink response timeout");
       return;
     }
@@ -525,13 +547,8 @@ final class MavlinkTransactionManager implements AutoCloseable {
           : "Command progress stopped; outcome unknown");
       return;
     }
-    if (MISSION_UPLOAD_OPERATION.equals(transaction.operation) && !transaction.requested.isEmpty()) {
-      // The vehicle requests mission items; do not transmit an unsolicited item after requests stop.
-      finish(transaction, TIMED_OUT_STATUS, "Mission request or final acknowledgement not received; upload outcome unknown");
-      return;
-    }
     transaction.retries++;
-    logger.log(MAVLINK_TRANSACTION_RETRYING, transaction.id, transaction.retries, DEFAULT_MAX_RETRIES, transaction.operation, transaction.destination);
+    logger.log(MAVLINK_TRANSACTION_RETRYING, transaction.id, transaction.retries, limit, transaction.operation, transaction.destination);
     publish(transaction, "RETRYING", null);
     if (COMMAND_OPERATION.equals(transaction.operation) && messageId(transaction.messages.getFirst()) == MavlinkCommandLong.MESSAGE_ID_COMMAND_LONG) {
       JsonObject payload = transaction.messages.getFirst().getAsJsonObject(PAYLOAD_KEY);
@@ -539,6 +556,21 @@ final class MavlinkTransactionManager implements AutoCloseable {
     }
     // Before the first vehicle request, retry MISSION_COUNT. Never send an unsolicited mission item.
     send(transaction, MISSION_UPLOAD_OPERATION.equals(transaction.operation) ? 0 : transaction.lastIndex);
+  }
+
+  private void retryFinalAck(MavlinkTransaction transaction) {
+    int lastItem = transaction.messages.size() - 1; // Index zero holds MISSION_COUNT.
+    int limit = transaction.missionPolicy.finalAckRetries();
+    if (transaction.missionType != 0 || transaction.requested.cardinality() != lastItem || transaction.finalAckRetries >= limit) {
+      finish(transaction, TIMED_OUT_STATUS, "Mission request or final acknowledgement not received; upload outcome unknown");
+      return;
+    }
+    // A duplicate request may have made lastIndex point to an earlier item.
+    transaction.finalAckRetries++;
+    transaction.retries++;
+    logger.log(MAVLINK_TRANSACTION_RETRYING, transaction.id, transaction.finalAckRetries, limit, transaction.operation, transaction.destination);
+    publish(transaction, "RETRYING", null);
+    send(transaction, lastItem);
   }
 
   private void finish(MavlinkTransaction transaction, String status, String reason) {

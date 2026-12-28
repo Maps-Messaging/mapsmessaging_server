@@ -25,6 +25,7 @@ import io.mapsmessaging.dto.rest.config.BaseConfigDTO;
 import io.mapsmessaging.dto.rest.config.protocol.impl.MavlinkAcceptedSourceDTO;
 import io.mapsmessaging.dto.rest.config.protocol.impl.MavlinkConfigDTO;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -41,6 +42,11 @@ public class MavlinkConfig extends MavlinkConfigDTO implements Config {
     setType("mavlink");
     ProtocolConfigFactory.unpack(config, this);
     this.dialectName = config.getProperty("dialectName", dialectName);
+    this.missionAckTimeoutMillis = config.getIntProperty("missionAckTimeoutMillis", missionAckTimeoutMillis);
+    this.missionCountRetries = config.getIntProperty("missionCountRetries", missionCountRetries);
+    this.missionFinalAckRetries = config.getIntProperty("missionFinalAckRetries", missionFinalAckRetries);
+    missionTransferPolicies = readMissionPolicies(config.get("missionTransferPolicies"));
+    validateMissionUploadSettings();
     this.idleSessionTimeout = config.getLongProperty("idleSessionTimeout", idleSessionTimeout);
     this.maximumSessionExpiry = config.getIntProperty("maximumSessionExpiry", maximumSessionExpiry);
     this.advertiseInterval = config.getIntProperty("advertiseInterval", advertiseInterval);
@@ -73,10 +79,29 @@ public class MavlinkConfig extends MavlinkConfigDTO implements Config {
   public boolean update(BaseConfigDTO config) {
     boolean hasChanged = false;
     if (config instanceof MavlinkConfigDTO newConfig) {
+      newConfig.validateMissionUploadSettings();
       newConfig.validateLocalMavlinkIdentity();
       if (!Objects.equals(dialectName, newConfig.getDialectName())) {
         dialectName = newConfig.getDialectName();
         hasChanged = true;
+      }
+      synchronized (this) {
+        if (missionAckTimeoutMillis != newConfig.getMissionAckTimeoutMillis()) {
+          missionAckTimeoutMillis = newConfig.getMissionAckTimeoutMillis();
+          hasChanged = true;
+        }
+        if (missionCountRetries != newConfig.getMissionCountRetries()) {
+          missionCountRetries = newConfig.getMissionCountRetries();
+          hasChanged = true;
+        }
+        if (missionFinalAckRetries != newConfig.getMissionFinalAckRetries()) {
+          missionFinalAckRetries = newConfig.getMissionFinalAckRetries();
+          hasChanged = true;
+        }
+        if (!missionTransferPolicies.equals(newConfig.getMissionTransferPolicies())) {
+          missionTransferPolicies = readMissionPolicies(newConfig.getMissionTransferPolicies());
+          hasChanged = true;
+        }
       }
       if (idleSessionTimeout != newConfig.getIdleSessionTimeout()) {
         idleSessionTimeout = newConfig.getIdleSessionTimeout();
@@ -190,6 +215,12 @@ public class MavlinkConfig extends MavlinkConfigDTO implements Config {
     ConfigurationProperties properties = new ConfigurationProperties();
     ProtocolConfigFactory.pack(properties, this);
     properties.put("dialectName", dialectName);
+    properties.put("missionAckTimeoutMillis", missionAckTimeoutMillis);
+    properties.put("missionCountRetries", missionCountRetries);
+    properties.put("missionFinalAckRetries", missionFinalAckRetries);
+    if (!missionTransferPolicies.isEmpty()) {
+      properties.put("missionTransferPolicies", missionTransferPolicies);
+    }
     properties.put("idleSessionTimeout", idleSessionTimeout);
     properties.put("maximumSessionExpiry", maximumSessionExpiry);
     properties.put("advertiseInterval", advertiseInterval);
@@ -215,6 +246,29 @@ public class MavlinkConfig extends MavlinkConfigDTO implements Config {
     properties.put("storeOffline", storeOffline);
     putOptional(properties, "tlogDirectory", tlogDirectory);
     return properties;
+  }
+
+  private static Map<String, Map<String, Integer>> readMissionPolicies(Object raw) {
+    if (raw == null) {
+      return Map.of();
+    }
+    Map<String, Map<String, Integer>> policies = new LinkedHashMap<>();
+    missionSettings(raw).forEach((name, value) -> {
+      Map<String, Integer> settings = new LinkedHashMap<>();
+      missionSettings(value).forEach((key, number) -> settings.put(key.toString(), Integer.valueOf(String.valueOf(number).trim())));
+      policies.put(name.toString(), Map.copyOf(settings));
+    });
+    return Map.copyOf(policies);
+  }
+
+  private static Map<?, ?> missionSettings(Object raw) {
+    if (raw instanceof ConfigurationProperties properties) {
+      return properties.getMap();
+    }
+    if (raw instanceof Map<?, ?> map) {
+      return map;
+    }
+    throw new IllegalArgumentException("Expected a map of MAVLink mission settings");
   }
 
   private Integer readLocalId(ConfigurationProperties config, String key) {

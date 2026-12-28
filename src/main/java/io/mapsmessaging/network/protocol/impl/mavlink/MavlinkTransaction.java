@@ -30,6 +30,7 @@ final class MavlinkTransaction {
   final List<JsonObject> messages;
   final int system;
   final int component;
+  final MavlinkMissionTransferPolicy missionPolicy;
   final int missionType;
   final int localSystem;
   final int localComponent;
@@ -38,6 +39,7 @@ final class MavlinkTransaction {
   long generation;
   int lastIndex;
   int attempts;
+  int finalAckRetries;
   int retries;
   String fingerprint;
   JsonObject lastSent;
@@ -51,7 +53,7 @@ final class MavlinkTransaction {
   String status = "QUEUED";
 
   MavlinkTransaction(String id, String topic, String operation, String destination, List<JsonObject> messages, int system, int component,
-      int missionType, int localSystem, int localComponent) {
+      int missionType, int localSystem, int localComponent, MavlinkMissionTransferPolicy missionPolicy) {
     this.id = id;
     this.topic = topic;
     this.operation = operation;
@@ -59,6 +61,7 @@ final class MavlinkTransaction {
     this.messages = messages;
     this.system = system;
     this.component = component;
+    this.missionPolicy = missionPolicy;
     this.missionType = missionType;
     this.localSystem = localSystem;
     this.localComponent = localComponent;

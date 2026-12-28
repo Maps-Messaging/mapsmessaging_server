@@ -75,8 +75,6 @@ public class MavlinkProtocol extends Protocol {
   private static final String SYSTEM_ID_KEY = "systemId";
 
 
-  private static final int MAV_AUTOPILOT_ARDUPILOTMEGA = 3;
-  private static final int MAV_AUTOPILOT_PX4 = 12;
 
   private static final Logger logger = LoggerFactory.getLogger(MavlinkProtocol.class);
 
@@ -343,9 +341,9 @@ public class MavlinkProtocol extends Protocol {
       detectedDialect = true;
       if (env.getFields().containsKey("autopilot")) {
         int val = (int) env.getFields().get("autopilot");
-        String selectedDialect = switch (val) {
-          case MAV_AUTOPILOT_ARDUPILOTMEGA -> "ardupilot/all";
-          case MAV_AUTOPILOT_PX4 -> "common";
+        String selectedDialect = switch (MavlinkAutopilot.fromHeartbeat(val)) {
+          case ARDUPILOT -> "ardupilot/all";
+          case PX4 -> "common";
           default -> null;
         };
         if (selectedDialect != null) {
