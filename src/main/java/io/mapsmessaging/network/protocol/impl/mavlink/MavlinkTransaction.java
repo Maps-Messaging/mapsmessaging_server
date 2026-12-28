@@ -37,6 +37,7 @@ final class MavlinkTransaction {
   final BitSet requested = new BitSet();
   ScheduledFuture<?> future;
   long generation;
+  MavlinkMissionDownload download;
   int lastIndex;
   int attempts;
   int finalAckRetries;

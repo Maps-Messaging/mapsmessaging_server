@@ -73,6 +73,7 @@ final class MavlinkTransactionManager implements AutoCloseable {
   private static final String TRANSACTION_ID_KEY = "transactionId";
   private static final String STATUS_TOPIC_KEY = "statusTopic";
   private static final String OPERATION_KEY = "operation";
+  private static final String MISSION_DOWNLOAD_OPERATION = "MISSION_DOWNLOAD";
   private static final String MISSION_UPLOAD_OPERATION = "MISSION_UPLOAD";
   private static final String COMMAND_OPERATION = "COMMAND";
   private static final String PACKET_OPERATION = "PACKET";
@@ -238,6 +239,9 @@ final class MavlinkTransactionManager implements AutoCloseable {
       throw new IllegalArgumentException("Each MAVLink item requires a header");
     }
     int firstMessageId = messageId(first.getAsJsonObject());
+    if (firstMessageId == MavlinkMissionDownload.REQUEST_LIST && request.has("expectedMissionItems")) {
+      return MISSION_DOWNLOAD_OPERATION;
+    }
     if (firstMessageId == MavlinkMissionItemInt.MESSAGE_ID_MISSION_ITEM_INT
         || firstMessageId == MavlinkMissionCount.MESSAGE_ID_MISSION_COUNT) {
       return MISSION_UPLOAD_OPERATION;
@@ -269,11 +273,17 @@ final class MavlinkTransactionManager implements AutoCloseable {
       throw new IllegalArgumentException("Invalid MAVLink transaction target");
     }
 
-    validateOperationMessages(messages, operation, system, component);
-    MavlinkMissionTransferPolicy policy = MISSION_UPLOAD_OPERATION.equals(operation)
+    boolean download = MISSION_DOWNLOAD_OPERATION.equals(operation);
+    if (!download) {
+      validateOperationMessages(messages, operation, system, component);
+    }
+    MavlinkMissionTransferPolicy policy = download || MISSION_UPLOAD_OPERATION.equals(operation)
         ? MavlinkMissionTransferPolicy.resolve(localIdentity, autopilots.getOrDefault(system, MavlinkAutopilot.GENERIC)) : null;
     MavlinkTransaction transaction = new MavlinkTransaction(id, topic, operation, destination, List.copyOf(messages), system, component,
         integer(firstPayload, "mission_type", 0), localSystem, localComponent, policy);
+    if (download) {
+      transaction.download = new MavlinkMissionDownload(transaction, request.get("expectedMissionItems"));
+    }
     configureExpectedResponses(transaction, messages, operation);
     return transaction;
   }
@@ -400,6 +410,8 @@ final class MavlinkTransactionManager implements AutoCloseable {
     int id = received.getFrame().getMessageId();
     if (COMMAND_OPERATION.equals(transaction.operation)) {
       handleCommandFrame(transaction, received, id);
+    } else if (transaction.download != null) {
+      handleDownloadFrame(transaction, received, id);
     } else {
       handleMissionFrame(transaction, received, id);
     }
@@ -450,6 +462,55 @@ final class MavlinkTransactionManager implements AutoCloseable {
     }
   }
 
+  private void handleDownloadFrame(MavlinkTransaction transaction, ProcessedFrame received, int id) {
+    if (!ackTargetMatches(received, transaction) || integer(received.getFields(), "mission_type", 0) != 0) {
+      return;
+    }
+    MavlinkMissionDownload download = transaction.download;
+    if (id == MavlinkMessageIds.MISSION_ACK) {
+      // A delayed upload ACK cannot establish the contents of the stored mission.
+      if (integer(received.getFields(), "type", -1) != 0) {
+        finish(transaction, FAILED_STATUS, "Mission download rejected");
+      }
+      return;
+    }
+    if (id == MavlinkMissionCount.MESSAGE_ID_MISSION_COUNT && download.waitingForCount()) {
+      int count = integer(received.getFields(), "count", -1);
+      if (count < 0 || count > 65535) {
+        return;
+      }
+      transaction.lastResponse = responseEvidence(received);
+      if (count != download.expected) {
+        sendDownloadAck(transaction, false);
+        return;
+      }
+      download.start();
+    } else if (id == MavlinkMissionItemInt.MESSAGE_ID_MISSION_ITEM_INT && !download.waitingForCount()
+        && integer(received.getFields(), "seq", -1) == download.next) {
+      transaction.lastResponse = responseEvidence(received);
+      download.preserveNaN(received.getFields(), transaction.lastResponse.getAsJsonObject(PAYLOAD_KEY));
+      transaction.requested.set(download.next++);
+      if (download.next == download.expected) {
+        sendDownloadAck(transaction, true);
+        return;
+      }
+    } else {
+      return;
+    }
+    download.retries = 0;
+    send(transaction, 0);
+  }
+
+  private void sendDownloadAck(MavlinkTransaction transaction, boolean complete) {
+    try {
+      transmit(transaction, transaction.download.ack(complete));
+    } catch (Exception failure) {
+      finish(transaction, FAILED_STATUS, "Unable to acknowledge mission download");
+      return;
+    }
+    finish(transaction, complete ? COMPLETED_STATUS : "MISMATCH", complete ? null : "Stored mission item count differs");
+  }
+
   private void handleMissionFrame(MavlinkTransaction transaction, ProcessedFrame received, int id) {
     if (id == MavlinkMessageIds.MISSION_REQUEST || id == MavlinkMessageIds.MISSION_REQUEST_INT) {
       if (!ackTargetMatches(received, transaction) || integer(received.getFields(), "mission_type", 0) != transaction.missionType) {
@@ -497,20 +558,28 @@ final class MavlinkTransactionManager implements AutoCloseable {
         && (component == 0 || transaction.localComponent == 0 || component == transaction.localComponent);
   }
 
+  private void transmit(MavlinkTransaction transaction, JsonObject packet) throws Exception {
+    if (!localIdentity.matchesLocalMavlinkIdentity(transaction.localSystem, transaction.localComponent)) {
+      throw new IllegalStateException("MAVLink local identity changed during transaction");
+    }
+    wireSender.send(packet.deepCopy(), transaction.destination);
+    transaction.lastSent = packet.deepCopy();
+    transaction.attempts++;
+  }
+
   private void send(MavlinkTransaction transaction, int index) {
     try {
-      if (!localIdentity.matchesLocalMavlinkIdentity(transaction.localSystem, transaction.localComponent)) {
-        throw new IllegalStateException("MAVLink local identity changed during transaction");
-      }
-      wireSender.send(transaction.messages.get(index).deepCopy(), transaction.destination);
-      transaction.lastSent = transaction.messages.get(index).deepCopy();
+      transmit(transaction, transaction.download == null ? transaction.messages.get(index) : transaction.download.request());
       transaction.lastIndex = index;
-      transaction.attempts++;
       if (PACKET_OPERATION.equals(transaction.operation)) {
         finish(transaction, "SENT", null);
         return;
       }
       scheduleTimeout(transaction);
+      if (transaction.download != null) {
+        publish(transaction, transaction.download.retries == 0 ? "DOWNLOADING" : "RETRYING", null);
+        return;
+      }
       publish(transaction, MISSION_UPLOAD_OPERATION.equals(transaction.operation) ? "WAITING_FOR_MISSION_REQUEST" : "WAITING_FOR_ACK", null);
     } catch (Exception exception) {
       logger.log(MAVLINK_TRANSACTION_SEND_FAILED, transaction.id, transaction.operation, transaction.destination, exception);
@@ -523,12 +592,22 @@ final class MavlinkTransactionManager implements AutoCloseable {
       transaction.future.cancel(false);
     }
     long generation = ++transaction.generation;
-    long timeoutMillis = MISSION_UPLOAD_OPERATION.equals(transaction.operation) ? transaction.missionPolicy.ackTimeoutMillis() : DEFAULT_ACK_TIMEOUT_MILLIS;
+    long timeoutMillis = transaction.missionPolicy != null ? transaction.missionPolicy.ackTimeoutMillis() : DEFAULT_ACK_TIMEOUT_MILLIS;
     transaction.future = SimpleTaskScheduler.getInstance().schedule(() -> timeout(transaction, generation), timeoutMillis, TimeUnit.MILLISECONDS);
   }
 
   private synchronized void timeout(MavlinkTransaction transaction, long generation) {
     if (active != transaction || transaction.generation != generation) {
+      return;
+    }
+    if (transaction.download != null) {
+      if (transaction.download.retries >= transaction.missionPolicy.countRetries()) {
+        finish(transaction, TIMED_OUT_STATUS, "Mission download timed out");
+      } else {
+        transaction.download.retries++;
+        transaction.retries++;
+        send(transaction, 0);
+      }
       return;
     }
     boolean upload = MISSION_UPLOAD_OPERATION.equals(transaction.operation);
@@ -581,7 +660,7 @@ final class MavlinkTransactionManager implements AutoCloseable {
     if (transaction.future != null) {
       transaction.future.cancel(false);
     }
-    int total = transaction.messages.size() - (MISSION_UPLOAD_OPERATION.equals(transaction.operation) ? 1 : 0);
+    int total = totalItems(transaction);
     recentResults.put(transaction.id, new MavlinkTerminalResult(transaction.topic, status, reason, transaction.attempts, transaction.retries,
         transaction.requested.cardinality(), transaction.operation, transaction.system, transaction.component, total, transaction.fingerprint,
         transaction.lastSent == null ? null : transaction.lastSent.deepCopy(),
@@ -612,12 +691,18 @@ final class MavlinkTransactionManager implements AutoCloseable {
     publish(topic, id, "REJECTED", reason, 0, 0, 0, 0, 0, 0);
   }
 
+  private static int totalItems(MavlinkTransaction transaction) {
+    if (transaction.download != null) {
+      return transaction.download.expected;
+    }
+    return transaction.messages.size() - (MISSION_UPLOAD_OPERATION.equals(transaction.operation) ? 1 : 0);
+  }
+
   private void publish(MavlinkTransaction transaction, String status, String reason) {
     transaction.status = status;
     publish(transaction.topic, transaction.id, status, reason, transaction.attempts,
         transaction.retries, transaction.requested.cardinality(),
-        transaction.system, transaction.component, transaction.messages.size() -
-            (MISSION_UPLOAD_OPERATION.equals(transaction.operation) ? 1 : 0),
+        transaction.system, transaction.component, totalItems(transaction),
         transaction.lastSent, transaction.lastResponse);
   }
 

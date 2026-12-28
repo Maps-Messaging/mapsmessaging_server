@@ -494,6 +494,106 @@ class MavlinkTransactionManagerTest {
   }
 
   @Test
+  void missionDownloadChecksPeerAndSequenceRetriesAndAcknowledgesTheLastItem() throws Exception {
+    List<JsonObject> sent = new ArrayList<>();
+    List<JsonObject> statuses = new ArrayList<>();
+    MavlinkConfigDTO config = activeConfig();
+    config.setMissionCountRetries(1);
+    String peer = "127.0.0.1:14550";
+    try (MavlinkTransactionManager manager = new MavlinkTransactionManager((packet, address) -> sent.add(packet),
+        (topic, status) -> statuses.add(status), "status", 1, config, true)) {
+      JsonObject request = download(2);
+      manager.submitNative(request, peer);
+      triggerTimeout(manager);
+      assertEquals(2, sent.size());
+      assertEquals(sent.getFirst(), sent.getLast());
+      manager.onFrame(inbound(44, 1, 1, Map.of("count", 2)), "127.0.0.1:14551");
+      manager.onFrame(inbound(44, 2, 1, Map.of("count", 2)), peer);
+      manager.onFrame(inbound(44, 1, 2, Map.of("count", 2)), peer);
+      manager.onFrame(inbound(44, 1, 1, Map.of("count", 2, "mission_type", 1)), peer);
+      manager.onFrame(inbound(44, 1, 1, Map.of("count", 2, "target_system", 17)), peer);
+      manager.onFrame(inbound(47, 1, 1, Map.of("type", 0)), peer);
+      assertEquals(2, sent.size());
+      manager.onFrame(inbound(44, 1, 1, Map.of("count", 2)), peer);
+      assertEquals(51, sent.getLast().getAsJsonObject("header").get("messageId").getAsInt());
+      assertEquals(0, sent.getLast().getAsJsonObject("payload").get("seq").getAsInt());
+      triggerTimeout(manager);
+      manager.onFrame(inbound(73, 1, 1, Map.of("seq", 1)), peer);
+      assertEquals(4, sent.size());
+      manager.onFrame(inbound(73, 1, 1, Map.of("seq", 0, "param4", Float.NaN)), peer);
+      assertEquals("NaN", statuses.getLast().getAsJsonObject("lastResponse").getAsJsonObject("payload").get("param4").getAsString());
+      manager.onFrame(inbound(73, 1, 1, Map.of("seq", 0)), peer);
+      assertEquals(5, sent.size());
+      assertEquals(1, sent.getLast().getAsJsonObject("payload").get("seq").getAsInt());
+      triggerTimeout(manager);
+      manager.onFrame(inbound(73, 1, 1, Map.of("seq", 1)), peer);
+      assertEquals(47, sent.getLast().getAsJsonObject("header").get("messageId").getAsInt());
+      assertEquals(0, sent.getLast().getAsJsonObject("payload").get("type").getAsInt());
+      assertEquals("COMPLETED", statuses.getLast().get("status").getAsString());
+      assertEquals(2, statuses.getLast().get("requestedItems").getAsInt());
+      assertEquals(2, statuses.getLast().get("totalItems").getAsInt());
+      manager.submitNative(request, peer);
+      assertEquals(7, sent.size());
+    }
+  }
+
+  @Test
+  void countMismatchEndsReadbackWithoutFetchingOrOverwritingItems() {
+    List<JsonObject> sent = new ArrayList<>();
+    List<JsonObject> statuses = new ArrayList<>();
+    try (MavlinkTransactionManager manager = manager(sent, statuses)) {
+      manager.submitNative(download(3), "serial");
+      manager.onFrame(inbound(44, 1, 1, Map.of("count", 2)));
+      assertEquals(2, sent.size());
+      assertEquals(15, sent.getLast().getAsJsonObject("payload").get("type").getAsInt());
+      assertEquals("MISMATCH", statuses.getLast().get("status").getAsString());
+    }
+  }
+
+  @Test
+  void failedDownloadIsBoundedAndPlainRequestListKeepsPacketSemantics() throws Exception {
+    List<JsonObject> sent = new ArrayList<>();
+    List<JsonObject> statuses = new ArrayList<>();
+    MavlinkConfigDTO config = activeConfig();
+    config.setMissionCountRetries(0);
+    try (MavlinkTransactionManager manager = manager(sent, statuses, config)) {
+      manager.submitNative(request("plain", packet(43)), "serial");
+      assertEquals("SENT", statuses.getLast().get("status").getAsString());
+      manager.submitNative(download(0), "serial");
+      assertEquals("REJECTED", statuses.getLast().get("status").getAsString());
+      manager.submitNative(download(2), "serial");
+      manager.onFrame(inbound(44, 1, 1, Map.of("count", 2)));
+      triggerTimeout(manager);
+      manager.onFrame(inbound(73, 1, 1, Map.of("seq", 0)));
+      assertEquals("TIMED_OUT", statuses.getLast().get("status").getAsString());
+      assertEquals(3, sent.size());
+    }
+  }
+
+  @Test
+  void cancelledDownloadCannotResumeWhenLateEvidenceArrives() throws Exception {
+    List<JsonObject> sent = new ArrayList<>();
+    List<JsonObject> statuses = new ArrayList<>();
+    try (MavlinkTransactionManager manager = manager(sent, statuses)) {
+      manager.submitNative(download(1), "serial");
+      manager.onFrame(inbound(44, 1, 1, Map.of("count", 1)));
+      Object active = activeTransaction(manager);
+      long generation = transactionGeneration(active);
+      manager.cancel("download-1", "serial");
+      manager.onFrame(inbound(73, 1, 1, Map.of("seq", 0)));
+      invokeTimeout(manager, active, generation);
+      assertEquals("CANCELLED", statuses.getLast().get("status").getAsString());
+      assertEquals(2, sent.size());
+    }
+  }
+
+  private static JsonObject download(int expected) {
+    JsonObject request = request("download-" + expected, packet(43));
+    request.addProperty("expectedMissionItems", expected);
+    return request;
+  }
+
+  @Test
   void serialVehiclesUseIndependentPoliciesAndIgnorePeripheralHeartbeats() throws Exception {
     List<JsonObject> sent = new ArrayList<>();
     MavlinkConfigDTO config = activeConfig();
