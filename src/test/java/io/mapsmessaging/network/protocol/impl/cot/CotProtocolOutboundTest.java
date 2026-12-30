@@ -38,6 +38,7 @@ import io.mapsmessaging.utilities.admin.JMXManager;
 import java.io.ByteArrayOutputStream;
 import java.nio.channels.SelectionKey;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -190,6 +191,16 @@ class CotProtocolOutboundTest {
         assertEquals(1, completions.get());
       }
     }
+  }
+
+  @Test
+  void gateway_identification_uses_millisecond_timestamps_for_opentak() {
+    Instant now = Instant.parse("2026-12-30T05:57:10.439463400Z");
+    String xml = new String(CotProtocol.gatewayIdentification(gatewayConfig().getGatewayIdentity(), now), StandardCharsets.UTF_8);
+    assertTrue(xml.contains("time=\"2026-12-30T05:57:10.439Z\""));
+    assertTrue(xml.contains("start=\"2026-12-30T05:57:10.439Z\""));
+    assertTrue(xml.contains("stale=\"2026-12-30T05:57:40.439Z\""));
+    assertFalse(xml.contains("439463400"));
   }
 
   @Test

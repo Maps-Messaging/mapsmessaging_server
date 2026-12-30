@@ -55,6 +55,7 @@ import java.io.IOException;
 import java.nio.channels.SelectionKey;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -122,13 +123,15 @@ public class CotProtocol extends Protocol {
     }
   }
 
-  private static byte[] gatewayIdentification(CotGatewayIdentityDTO identity, Instant now) {
+  static byte[] gatewayIdentification(CotGatewayIdentityDTO identity, Instant now) {
     identity.validate();
+    // OpenTAKServer parses fractional seconds with Python strptime, which rejects nanosecond precision.
+    Instant timestamp = now.truncatedTo(ChronoUnit.MILLIS);
     // A non-location identity announcement uses the TAK unknown-accuracy point convention.
     String xml = ("<event version=\"2.0\" uid=\"%s\" type=\"a-f-X\" how=\"m-c\" time=\"%s\" start=\"%s\" stale=\"%s\">"
         + "<point lat=\"0\" lon=\"0\" hae=\"0\" ce=\"9999999\" le=\"9999999\"/><detail><contact callsign=\"%s\"/>"
         + "<takv device=\"%s\" platform=\"%s\" os=\"%s\" version=\"%s\"/></detail></event>").formatted(
-        escapeAttribute(identity.getUid()), now, now, now.plusSeconds(30), escapeAttribute(identity.getCallsign()),
+        escapeAttribute(identity.getUid()), timestamp, timestamp, timestamp.plusSeconds(30), escapeAttribute(identity.getCallsign()),
         escapeAttribute(identity.getDevice()), escapeAttribute(identity.getPlatform()), escapeAttribute(identity.getOs()), escapeAttribute(identity.getVersion()));
     return xml.getBytes(StandardCharsets.UTF_8);
   }
