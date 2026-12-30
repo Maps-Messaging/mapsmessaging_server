@@ -20,7 +20,10 @@
 package io.mapsmessaging.network.io.impl.ssl;
 
 import io.mapsmessaging.config.Config;
+import io.mapsmessaging.config.network.KeyStoreConfig;
 import io.mapsmessaging.config.network.impl.TlsConfig;
+import io.mapsmessaging.configuration.ConfigurationProperties;
+import io.mapsmessaging.dto.rest.config.network.SslConfigDTO;
 import io.mapsmessaging.logging.Logger;
 import io.mapsmessaging.logging.LoggerFactory;
 import io.mapsmessaging.network.EndPointURL;
@@ -31,12 +34,14 @@ import io.mapsmessaging.network.io.EndPointServerStatus;
 import io.mapsmessaging.network.io.impl.SelectorLoadManager;
 import io.mapsmessaging.security.ssl.SslHelper;
 
+import javax.net.ssl.KeyManager;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
 import javax.net.ssl.SSLParameters;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.channels.SocketChannel;
+import java.security.GeneralSecurityException;
 import java.util.List;
 
 public class SSLEndPointConnectionFactory implements EndPointConnectionFactory {
@@ -49,7 +54,8 @@ public class SSLEndPointConnectionFactory implements EndPointConnectionFactory {
   public EndPoint connect(EndPointURL url, SelectorLoadManager selector, EndPointConnectedCallback callback, EndPointServerStatus endPointServerStatus, List<String> jmxPath)
       throws IOException {
     TlsConfig securityProps = (TlsConfig) endPointServerStatus.getConfig().getEndPointConfig();
-    SSLContext context = SslHelper.createContext(securityProps.getSslConfig().getContext(),((Config) securityProps.getSslConfig()).toConfigurationProperties(), logger);
+    boolean streamSource = "stream".equalsIgnoreCase(endPointServerStatus.getConfig().getProtocols());
+    SSLContext context = createClientContext(securityProps.getSslConfig(), streamSource, logger);
     SSLEngine engine = createClientEngine(
         context,
         url.getHost(),
@@ -72,6 +78,28 @@ public class SSLEndPointConnectionFactory implements EndPointConnectionFactory {
         channel.close();
       }
     }
+  }
+
+  static SSLContext createClientContext(SslConfigDTO config, boolean streamSource, Logger logger) throws IOException {
+    // Public stream feeds need server authentication, not a local client certificate.
+    // Leave explicitly configured stores, CRLs and all other protocols on the existing path.
+    if (streamSource && usesDefaultStores(config)) {
+      try {
+        SSLContext context = SSLContext.getInstance(config.getContext());
+        context.init(new KeyManager[0], null, null);
+        return context;
+      } catch (GeneralSecurityException failure) {
+        throw new IOException("Unable to initialise stream TLS context", failure);
+      }
+    }
+    return SslHelper.createContext(config.getContext(), ((Config) config).toConfigurationProperties(), logger);
+  }
+
+  private static boolean usesDefaultStores(SslConfigDTO config) {
+    KeyStoreConfig defaults = new KeyStoreConfig(new ConfigurationProperties());
+    return (config.getKeyStore() == null || defaults.equals(config.getKeyStore()))
+        && (config.getTrustStore() == null || defaults.equals(config.getTrustStore()))
+        && (config.getCrlUrl() == null || config.getCrlUrl().isEmpty());
   }
 
   static SSLEngine createClientEngine(SSLContext context, String host, int port, boolean hostnameVerificationEnabled) {

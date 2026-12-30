@@ -43,6 +43,8 @@ final class WebSocketFrameDecoder {
   private static final int MAX_MESSAGE_LENGTH = 64 * 1024 * 1024;
 
   private final byte[] maskKey = new byte[4];
+  private final boolean client;
+  private final int maximumMessageLength;
 
   private DecodeState state = DecodeState.FIRST_BYTE;
   private boolean finish;
@@ -65,6 +67,18 @@ final class WebSocketFrameDecoder {
   private byte[] pendingOutput;
   private int pendingOutputOffset;
 
+  WebSocketFrameDecoder() {
+    this(false, MAX_MESSAGE_LENGTH);
+  }
+
+  WebSocketFrameDecoder(boolean client, int maximumMessageLength) {
+    if (maximumMessageLength <= 0) {
+      throw new IllegalArgumentException("Invalid WebSocket message limit");
+    }
+    this.client = client;
+    this.maximumMessageLength = maximumMessageLength;
+  }
+
   int decode(Packet source, Packet destination, Listener listener) throws IOException {
     if (closeReceived) {
       // A CLOSE frame ends inbound application-data processing, even when another
@@ -80,8 +94,8 @@ final class WebSocketFrameDecoder {
     while (source.hasRemaining() && !closeReceived) {
       switch (state) {
         case FIRST_BYTE -> readFirstByte(source);
-        case SECOND_BYTE -> readSecondByte(source);
-        case EXTENDED_LENGTH -> readExtendedLength(source);
+        case SECOND_BYTE -> readSecondByte(source, listener);
+        case EXTENDED_LENGTH -> readExtendedLength(source, listener);
         case MASK -> readMask(source, listener);
         case PAYLOAD -> readPayload(source, listener);
       }
@@ -136,11 +150,11 @@ final class WebSocketFrameDecoder {
     state = DecodeState.SECOND_BYTE;
   }
 
-  private void readSecondByte(Packet source) throws IOException {
+  private void readSecondByte(Packet source, Listener listener) throws IOException {
     int value = source.getByte();
     masked = (value & 0x80) != 0;
-    if (!masked) {
-      throw protocolError("Client WebSocket frames must be masked");
+    if (masked == client) {
+      throw protocolError(client ? "Server WebSocket frames must not be masked" : "Client WebSocket frames must be masked");
     }
 
     lengthIndicator = value & 0x7F;
@@ -155,7 +169,7 @@ final class WebSocketFrameDecoder {
 
     if (lengthIndicator < SHORT_LENGTH) {
       payloadLength = lengthIndicator;
-      state = DecodeState.MASK;
+      preparePayload(listener);
     } else {
       extendedLengthBytes = lengthIndicator == SHORT_LENGTH ? 2 : 8;
       extendedLengthRead = 0;
@@ -164,7 +178,7 @@ final class WebSocketFrameDecoder {
     }
   }
 
-  private void readExtendedLength(Packet source) throws IOException {
+  private void readExtendedLength(Packet source, Listener listener) throws IOException {
     while (source.hasRemaining() && extendedLengthRead < extendedLengthBytes) {
       int value = source.getByte();
       if (extendedLengthBytes == 8 && extendedLengthRead == 0 && (value & 0x80) != 0) {
@@ -181,10 +195,21 @@ final class WebSocketFrameDecoder {
       if (lengthIndicator == LONG_LENGTH && payloadLength < 65_536) {
         throw protocolError("Non-minimal 64-bit WebSocket payload length");
       }
-      if (payloadLength > MAX_MESSAGE_LENGTH) {
+      if (payloadLength > maximumMessageLength) {
         throw messageTooLarge(payloadLength);
       }
+      preparePayload(listener);
+    }
+  }
+
+  private void preparePayload(Listener listener) throws IOException {
+    if (masked) {
       state = DecodeState.MASK;
+    } else {
+      beginPayload();
+      if (payloadLength == 0) {
+        completeFrame(listener);
+      }
     }
   }
 
@@ -250,14 +275,14 @@ final class WebSocketFrameDecoder {
     switch (opcode) {
       case TEXT, BINARY -> {
         if (finish) {
-          completeMessage();
+          completeMessage(listener);
         } else {
           fragmentedOpcode = opcode;
         }
       }
       case CONTINUATION -> {
         if (finish) {
-          completeMessage();
+          completeMessage(listener);
           fragmentedOpcode = -1;
         }
       }
@@ -289,11 +314,12 @@ final class WebSocketFrameDecoder {
     resetFrame();
   }
 
-  private void completeMessage() throws IOException {
+  private void completeMessage(Listener listener) throws IOException {
     if (validateTextPayload && utf8ContinuationBytes != 0) {
       throw invalidPayload("Text message ends with an incomplete UTF-8 sequence");
     }
-    pendingOutput = messagePayload.toByteArray();
+    byte[] message = messagePayload.toByteArray();
+    pendingOutput = listener != null && listener.onMessage(message) ? null : message;
     pendingOutputOffset = 0;
     messagePayload = null;
     resetUtf8Validation();
@@ -306,7 +332,7 @@ final class WebSocketFrameDecoder {
   private void ensureMessageLimit(long additionalBytes) throws WebSocketProtocolException {
     long currentBytes = messagePayload == null ? 0 : messagePayload.size();
     long totalBytes = currentBytes + additionalBytes;
-    if (totalBytes > MAX_MESSAGE_LENGTH) {
+    if (totalBytes > maximumMessageLength) {
       throw messageTooLarge(totalBytes);
     }
   }
@@ -315,7 +341,7 @@ final class WebSocketFrameDecoder {
     return new WebSocketProtocolException(
         1009,
         "WebSocket message exceeds supported maximum of "
-            + MAX_MESSAGE_LENGTH
+            + maximumMessageLength
             + " bytes: "
             + length);
   }
@@ -394,7 +420,7 @@ final class WebSocketFrameDecoder {
   }
 
   private byte unmask(byte value, long offset) {
-    return (byte) (value ^ maskKey[(int) (offset & 3)]);
+    return masked ? (byte) (value ^ maskKey[(int) (offset & 3)]) : value;
   }
 
   private boolean isControlFrame() {
@@ -441,6 +467,10 @@ final class WebSocketFrameDecoder {
   }
 
   interface Listener {
+    default boolean onMessage(byte[] message) throws IOException {
+      return false;
+    }
+
     void onPing(byte[] payload) throws IOException;
 
     void onPong(byte[] payload) throws IOException;

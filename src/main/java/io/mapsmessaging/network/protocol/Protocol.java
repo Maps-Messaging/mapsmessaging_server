@@ -189,6 +189,16 @@ public abstract class Protocol implements SelectorCallback, MessageListener, Tim
     return parserLookup.get(resource);
   }
 
+  /** True when a client protocol needs no further handshake before connection establishment. */
+  public boolean isTransportReady() {
+    return false;
+  }
+
+  /** Protocols with EOF-delimited messages may opt in to receiving a clean transport EOF. */
+  public boolean acceptsTransportEof() {
+    return false;
+  }
+
   public void connect(String sessionId, String username, String password) throws IOException {}
 
   public void setTopicMapping(String resource, String mappedResource) {

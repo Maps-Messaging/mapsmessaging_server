@@ -34,6 +34,10 @@ public interface SelectorCallback {
     return false;
   }
 
+  default void endOfInput() throws IOException {
+    close();
+  }
+
   void close() throws IOException;
 
   String getName();

@@ -105,6 +105,7 @@ class JsonSchemaRoundTripTest {
     map.put("MLModelManager", MLModelManagerDTO.class);
     map.put("MessageDaemon", MessageDaemonConfigDTO.class);
     map.put("NetworkConnectionManager", NetworkConnectionManagerConfigDTO.class);
+    map.put("NetworkStreamManager", NetworkStreamManagerConfigDTO.class);
     map.put("NetworkManager",  NetworkManagerConfigDTO.class);
     map.put("RestApi", RestApiManagerConfigDTO.class);
     map.put("SchemaManager", SchemaManagerConfigDTO.class);

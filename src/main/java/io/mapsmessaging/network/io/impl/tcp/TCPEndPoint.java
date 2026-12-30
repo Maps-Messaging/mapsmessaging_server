@@ -239,6 +239,9 @@ public class TCPEndPoint extends EndPoint {
     }
     int count = socketChannel.read(bb);
     if (count < 0) {
+      if (!isSSL() && acceptsCleanTransportEof()) {
+        return -1;
+      }
       this.server.incrementError();
       throw new IOException("Socket closed");
     }
@@ -246,6 +249,10 @@ public class TCPEndPoint extends EndPoint {
       updateReadBytes(count);
     }
     return count;
+  }
+
+  protected boolean acceptsCleanTransportEof() {
+    return getBoundProtocol() != null && getBoundProtocol().acceptsTransportEof();
   }
 
   @Override

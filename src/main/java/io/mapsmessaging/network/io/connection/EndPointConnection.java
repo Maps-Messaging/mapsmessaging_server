@@ -33,10 +33,14 @@ import io.mapsmessaging.network.io.connection.state.Connected;
 import io.mapsmessaging.network.io.connection.state.Connecting;
 import io.mapsmessaging.network.io.connection.state.Delayed;
 import io.mapsmessaging.network.io.connection.state.Disconnected;
+import io.mapsmessaging.network.io.connection.state.Established;
 import io.mapsmessaging.network.io.connection.state.Establishing;
 import io.mapsmessaging.network.io.connection.state.Shutdown;
 import io.mapsmessaging.network.io.connection.state.State;
 import io.mapsmessaging.network.io.connection.state.StateMonitor;
+import io.mapsmessaging.network.io.connection.state.StreamEstablishing;
+import io.mapsmessaging.network.io.connection.state.WaitingForPoll;
+import io.mapsmessaging.network.io.connection.state.WaitingForStart;
 import io.mapsmessaging.network.io.impl.SelectorLoadManager;
 import io.mapsmessaging.network.protocol.Protocol;
 import io.mapsmessaging.utilities.stats.StatsFactory;
@@ -53,6 +57,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 
 import static io.mapsmessaging.network.io.connection.Constants.SCHEDULE_TIME;
 
@@ -98,6 +103,9 @@ public class EndPointConnection extends EndPointServerStatus {
   @Setter
   private State establishingState;
 
+  @Setter
+  private Supplier<State> establishingStateFactory;
+
   public EndPointConnection(
       EndPointURL url,
       EndPointConnectionServerConfigDTO properties,
@@ -123,6 +131,37 @@ public class EndPointConnection extends EndPointServerStatus {
 
     stateMonitor = new StateMonitor(this);
     logger.log(ServerLogMessages.END_POINT_CONNECTION_INITIALISED);
+  }
+
+  public State createEstablishingState() {
+    Supplier<State> factory = establishingStateFactory;
+    if (factory != null) {
+      return factory.get();
+    }
+    return establishingState instanceof Establishing ? new Establishing(this) : establishingState;
+  }
+
+  public boolean scheduleStateIfCurrent(State expected, State next) {
+    synchronized (stateLock) {
+      if (state != expected || !running.get() || paused.get()) {
+        return false;
+      }
+      scheduleState(next);
+      return true;
+    }
+  }
+
+  /** Retire a completed polling connection without treating its planned close as a failure. */
+  public boolean completePoll(Protocol completed, long interval) {
+    synchronized (stateLock) {
+      if (!running.get() || paused.get() || protocol != completed || endPoint != completed.getEndPoint()
+          || !(state instanceof Established || state instanceof StreamEstablishing)) {
+        return false;
+      }
+      endPoint = null;
+      scheduleState(new WaitingForPoll(this), interval);
+      return true;
+    }
   }
 
   public void close() {
@@ -233,10 +272,21 @@ public class EndPointConnection extends EndPointServerStatus {
   }
 
   public void start() {
+    start(0);
+  }
+
+  public void start(long initialDelay) {
+    if (initialDelay < 0) {
+      throw new IllegalArgumentException("Initial connection delay must be nonnegative");
+    }
     if (running.compareAndSet(false, true)) {
       paused.set(false);
       stateMonitor.start();
-      scheduleState(new Disconnected(this));
+      if (initialDelay == 0) {
+        scheduleState(new Disconnected(this));
+      } else {
+        scheduleState(new WaitingForStart(this), initialDelay);
+      }
       logger.log(ServerLogMessages.END_POINT_CONNECTION_STARTING);
     }
   }

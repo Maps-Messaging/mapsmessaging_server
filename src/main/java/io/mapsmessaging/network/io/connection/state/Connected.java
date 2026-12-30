@@ -30,11 +30,7 @@ public class Connected extends State {
 
   @Override
   public void execute() {
-    State establishing = endPointConnection.getEstablishingState();
-    if (establishing instanceof Establishing) {
-      establishing = new Establishing(endPointConnection);
-    }
-    endPointConnection.scheduleState(establishing);
+    endPointConnection.scheduleState(endPointConnection.createEstablishingState());
   }
 
   @Override

@@ -39,6 +39,7 @@ import io.mapsmessaging.logging.LoggerFactory;
 import io.mapsmessaging.logging.ServerLogMessages;
 import io.mapsmessaging.network.NetworkConnectionManager;
 import io.mapsmessaging.network.NetworkManager;
+import io.mapsmessaging.network.NetworkStreamManager;
 import io.mapsmessaging.network.discovery.DiscoveryManager;
 import io.mapsmessaging.network.discovery.ServerConnectionManager;
 import io.mapsmessaging.network.monitor.NetworkInterfaceMonitor;
@@ -228,7 +229,9 @@ public class SubSystemManager {
     addToMap(500, 950, destinationManager);
     addToMap(600, 300, new SessionManager(securityManager, destinationManager, EnvironmentConfig.getInstance().getPathLookups().get("MAPS_DATA"),sessionPipeLines));
     addToMap(700, 150, new NetworkManager(featureManager));
-    addToMap(900, 200, new NetworkConnectionManager());
+    NetworkConnectionManager connectionManager = new NetworkConnectionManager();
+    addToMap(900, 200, connectionManager);
+    addToMap(901, 190, new NetworkStreamManager(connectionManager.getSelectorLoadManager()));
     addToMap(750, 250, new FusionManager());
 
 
