@@ -31,13 +31,16 @@ class StreamProtocolConfigTest {
   void schemaIsOptionalAndRoundTripsThroughConfiguration() {
     StreamProtocolConfig config = new StreamProtocolConfig(new ConfigurationProperties());
     assertEquals("", config.getSchemaName());
+    assertEquals("", config.getEventQuery());
 
     ConfigurationProperties properties = new ConfigurationProperties();
     properties.put("schemaName", "vessel-position");
+    properties.put("eventQuery", ".vessels");
     properties.put("topic", "/ais/{mmsi}");
     config = new StreamProtocolConfig(properties);
     StreamProtocolConfig reloaded = new StreamProtocolConfig(config.toConfigurationProperties());
     assertEquals("vessel-position", reloaded.getSchemaName());
+    assertEquals(".vessels", reloaded.getEventQuery());
     assertEquals("/ais/{mmsi}", reloaded.getTopic());
   }
 
@@ -46,9 +49,12 @@ class StreamProtocolConfigTest {
     StreamProtocolConfig config = new StreamProtocolConfig(new ConfigurationProperties());
     StreamProtocolConfigDTO updated = new StreamProtocolConfigDTO();
     updated.setSchemaName("vessel-position");
+    updated.setEventQuery(".vessels");
     assertTrue(config.update(updated));
     assertEquals("vessel-position", config.getSchemaName());
+    assertEquals(".vessels", config.getEventQuery());
     assertTrue(config.update(new StreamProtocolConfigDTO()));
     assertEquals("", config.getSchemaName());
+    assertEquals("", config.getEventQuery());
   }
 }

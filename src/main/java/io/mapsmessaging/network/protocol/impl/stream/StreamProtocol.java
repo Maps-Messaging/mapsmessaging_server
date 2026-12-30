@@ -282,13 +282,18 @@ public class StreamProtocol extends Protocol {
 
   private StreamSchemaMapping resolveSchemaMapping() throws IOException {
     String name = config.getSchemaName();
+    String eventQuery = config.getEventQuery();
     if (name == null || name.isBlank()) {
+      if (eventQuery != null && !eventQuery.isBlank()) {
+        throw new IOException("Stream eventQuery requires schemaName");
+      }
       return null;
     }
-    StreamSchemaMapping mapping = StreamSchemaMapping.resolve(SchemaManager.getInstance(), name, config.getTopic(), endPoint.getConfig().getName());
+    StreamSchemaMapping mapping = StreamSchemaMapping.resolve(SchemaManager.getInstance(), name, config.getTopic(), endPoint.getConfig().getName(), eventQuery);
     if (config.getMessageDefaults() != null && config.getMessageDefaults().getSchemaId() != null
-        && !mapping.getSchemaId().equals(config.getMessageDefaults().getSchemaId())) {
-      throw new IOException("Stream schemaName conflicts with messageDefaults.schemaId");
+        && !mapping.getOutputSchemaId().equals(config.getMessageDefaults().getSchemaId())) {
+      throw new IOException(mapping.hasEventQuery() ? "Stream eventQuery output conflicts with messageDefaults.schemaId"
+          : "Stream schemaName conflicts with messageDefaults.schemaId");
     }
     return mapping;
   }
@@ -311,18 +316,47 @@ public class StreamProtocol extends Protocol {
   private void publish(byte[] payload) throws IOException {
     StreamSchemaMapping mapping = schemaMapping;
     String topic = config.getTopic();
+    Iterable<JsonElement> events = null;
     if (mapping != null) {
       try {
         JsonElement json = mapping.decode(payload);
-        if (mapping.isDynamic()) {
+        if (mapping.hasEventQuery()) {
+          events = mapping.extractEvents(json);
+        } else if (mapping.isDynamic()) {
           topic = mapping.topicFor(json);
         }
       } catch (IOException | RuntimeException failure) {
-        endPoint.getLogger().log(ServerLogMessages.SCHEMA_MESSAGE_DROP, config.getSchemaName());
-        endPoint.getLogger().log(ServerLogMessages.MESSAGE_TRANSFORMATION_EXCEPTION, failure);
+        logMappingFailure(failure);
         return;
       }
     }
+    if (events != null) {
+      for (JsonElement event : events) {
+        if (event == null || event.isJsonNull()) {
+          continue;
+        }
+        byte[] encoded;
+        String eventTopic;
+        try {
+          encoded = mapping.encodeEvent(event);
+          eventTopic = mapping.topicFor(event);
+        } catch (RuntimeException failure) {
+          logMappingFailure(failure);
+          continue;
+        }
+        publishPayload(encoded, mapping, eventTopic);
+      }
+      return;
+    }
+    publishPayload(payload, mapping, topic);
+  }
+
+  private void logMappingFailure(Throwable failure) {
+    endPoint.getLogger().log(ServerLogMessages.SCHEMA_MESSAGE_DROP, config.getSchemaName());
+    endPoint.getLogger().log(ServerLogMessages.MESSAGE_TRANSFORMATION_EXCEPTION, failure);
+  }
+
+  private void publishPayload(byte[] payload, StreamSchemaMapping mapping, String topic) throws IOException {
     Destination target = mapping != null && mapping.isDynamic() ? findDynamicDestination(topic) : destination;
     if (target == null || target.isClosed()) {
       throw new IOException("Stream destination unavailable");
@@ -332,7 +366,10 @@ public class StreamProtocol extends Protocol {
         .setQoS(QualityOfService.AT_MOST_ONCE)
         .setRetain(false);
     if (mapping != null) {
-      builder.setSchemaId(mapping.getSchemaId());
+      builder.setSchemaId(mapping.getOutputSchemaId());
+      if (mapping.hasEventQuery()) {
+        builder.setContentType("application/json").setPayloadUTF8(true);
+      }
     }
     target.storeMessage(MessageOverrides.createMessageBuilder(config.getMessageDefaults(), builder).build());
     receivedMessage();

@@ -30,7 +30,9 @@ import io.mapsmessaging.schemas.formatters.MessageFormatter;
 import io.mapsmessaging.schemas.formatters.ParseMode;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
 
@@ -43,9 +45,14 @@ final class StreamSchemaMapping {
   private final String topic;
   private final String source;
   private final boolean dynamic;
+  private final Function<JsonElement, JsonElement> eventProgram;
   private final Map<String, Function<JsonElement, JsonElement>> queries = new LinkedHashMap<>();
 
   static StreamSchemaMapping resolve(SchemaManager manager, String name, String topic, String source) throws IOException {
+    return resolve(manager, name, topic, source, "");
+  }
+
+  static StreamSchemaMapping resolve(SchemaManager manager, String name, String topic, String source, String eventQuery) throws IOException {
     SchemaConfig schema = manager.getSchema(name);
     if (schema == null) {
       schema = manager.getSchemaByName(name);
@@ -58,21 +65,23 @@ final class StreamSchemaMapping {
       throw new IOException("No formatter for stream schema " + name);
     }
     try {
-      return new StreamSchemaMapping(manager, schema.getUniqueId(), formatter, topic, source);
+      return new StreamSchemaMapping(manager, schema.getUniqueId(), formatter, topic, source, eventQuery);
     } catch (IllegalArgumentException failure) {
-      throw new IOException("Invalid stream topic template", failure);
+      throw new IOException("Invalid stream topic template or eventQuery", failure);
     }
   }
 
-  private StreamSchemaMapping(SchemaManager manager, String schemaId, MessageFormatter formatter, String topic, String source) {
+  private StreamSchemaMapping(SchemaManager manager, String schemaId, MessageFormatter formatter, String topic, String source, String eventQuery) {
     this.manager = manager;
     this.schemaId = schemaId;
     this.formatter = formatter;
     this.topic = topic;
     this.source = source;
     dynamic = topic.contains("{");
+    boolean extract = eventQuery != null && !eventQuery.isBlank();
+    JsonQueryCompiler compiler = dynamic || extract ? JsonQueryCompiler.createDefault() : null;
+    eventProgram = extract ? compileEventQuery(compiler, eventQuery) : null;
     if (dynamic) {
-      JsonQueryCompiler compiler = JsonQueryCompiler.createDefault();
       // Let the existing template compiler identify its placeholders. Compile each
       // field expression once, before processing any incoming payloads.
       TopicNameCompiler.computeTopicName(topic, source, key -> {
@@ -88,6 +97,37 @@ final class StreamSchemaMapping {
     } catch (JsonQueryParseException failure) {
       throw new IllegalArgumentException("Invalid topic field " + path, failure);
     }
+  }
+
+  private static Function<JsonElement, JsonElement> compileEventQuery(JsonQueryCompiler compiler, String query) {
+    try {
+      return compiler.compile(JsonQueryParser.parse(query));
+    } catch (JsonQueryParseException failure) {
+      throw new IllegalArgumentException("Invalid eventQuery", failure);
+    }
+  }
+
+  boolean hasEventQuery() {
+    return eventProgram != null;
+  }
+
+  Iterable<JsonElement> extractEvents(JsonElement json) {
+    JsonElement result = eventProgram.apply(json);
+    if (result == null || result.isJsonNull()) {
+      return List.of();
+    }
+    return result.isJsonArray() ? result.getAsJsonArray() : List.of(result);
+  }
+
+  byte[] encodeEvent(JsonElement event) {
+    if (event == null || !event.isJsonObject()) {
+      throw new IllegalArgumentException("Stream eventQuery must select JSON object records");
+    }
+    return event.toString().getBytes(StandardCharsets.UTF_8);
+  }
+
+  String getOutputSchemaId() {
+    return hasEventQuery() ? SchemaManager.DEFAULT_JSON_SCHEMA.toString() : schemaId;
   }
 
   JsonElement decode(byte[] payload) throws IOException {

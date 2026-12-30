@@ -37,6 +37,7 @@ public class StreamProtocolConfig extends StreamProtocolConfigDTO implements Con
     ProtocolConfigFactory.unpack(config, this);
     topic = config.getProperty("topic", topic);
     schemaName = config.getProperty("schemaName", schemaName);
+    eventQuery = config.getProperty("eventQuery", eventQuery);
     assemblyType = StreamAssemblyType.valueOf(config.getProperty("assemblyType", assemblyType.name()).toUpperCase(Locale.ROOT));
     maxBufferSize = config.getIntProperty("maxBufferSize", maxBufferSize);
     lengthFieldSize = config.getIntProperty("lengthFieldSize", lengthFieldSize);
@@ -61,7 +62,7 @@ public class StreamProtocolConfig extends StreamProtocolConfigDTO implements Con
       return false;
     }
     boolean changed = !Objects.equals(topic, updated.getTopic()) || !Objects.equals(schemaName, updated.getSchemaName())
-        || assemblyType != updated.getAssemblyType()
+        || !Objects.equals(eventQuery, updated.getEventQuery()) || assemblyType != updated.getAssemblyType()
         || maxBufferSize != updated.getMaxBufferSize() || lengthFieldSize != updated.getLengthFieldSize()
         || endianness != updated.getEndianness() || !Objects.equals(initialRequest, updated.getInitialRequest())
         || !Objects.equals(httpMethod, updated.getHttpMethod()) || !Objects.equals(httpHeaders, updated.getHttpHeaders())
@@ -69,6 +70,7 @@ public class StreamProtocolConfig extends StreamProtocolConfigDTO implements Con
         || responseTimeout != updated.getResponseTimeout() || !Objects.equals(webSocketSubprotocol, updated.getWebSocketSubprotocol());
     topic = updated.getTopic();
     schemaName = updated.getSchemaName();
+    eventQuery = updated.getEventQuery();
     assemblyType = updated.getAssemblyType();
     maxBufferSize = updated.getMaxBufferSize();
     lengthFieldSize = updated.getLengthFieldSize();
@@ -89,6 +91,7 @@ public class StreamProtocolConfig extends StreamProtocolConfigDTO implements Con
     ProtocolConfigFactory.pack(properties, this);
     properties.put("topic", topic);
     properties.put("schemaName", schemaName);
+    properties.put("eventQuery", eventQuery);
     properties.put("assemblyType", assemblyType.name());
     properties.put("maxBufferSize", maxBufferSize);
     properties.put("lengthFieldSize", lengthFieldSize);

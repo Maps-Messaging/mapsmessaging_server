@@ -59,6 +59,21 @@ NetworkStreamManager:
   #     schemaName: vessel-position
   #     topic: "/vessels/{position.mmsi}"
   #
+  # Optional event extraction from a schema-decoded document. eventQuery
+  # selects a JSON object or array of objects; each object is published in
+  # order as UTF-8 JSON with the existing generic JSON schema ID. Namespace
+  # fields are relative to each extracted record. Null or empty selections
+  # produce no messages; non-object records are logged and dropped.
+  # Requires schemaName. Omit eventQuery to preserve the original payload.
+  #   - name: vessel-poll
+  #     url: https://example.org/vessels
+  #     protocol: stream
+  #     pollInterval: 60000
+  #     maxBufferSize: 1048576
+  #     schemaName: vessel-report
+  #     eventQuery: ".vessels"
+  #     topic: "/ais/{mmsi}"
+  #
   # Existing TLS configuration and trust-store settings apply to HTTPS/WSS.
   # Redirects, content compression, HTTP/2 and WebSocket extensions are not
   # supported by this initial implementation. HTTP requests use Connection: close.

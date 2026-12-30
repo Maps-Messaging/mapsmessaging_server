@@ -42,6 +42,9 @@ public class StreamProtocolConfigDTO extends ProtocolConfigDTO {
   @Schema(description = "Optional name or ID of an existing registered schema", defaultValue = "")
   protected String schemaName = "";
 
+  @Schema(description = "Optional JsonQuery selecting one JSON object or an array of objects from the decoded schema payload. Requires schemaName.", defaultValue = "")
+  protected String eventQuery = "";
+
   @Schema(description = "Frame assembly. AUTO selects LINE for raw streams, whole datagrams/WebSocket messages, complete HTTP poll responses, and SSE or lines for continuous HTTP.", defaultValue = "AUTO")
   protected StreamAssemblyType assemblyType = StreamAssemblyType.AUTO;
 
