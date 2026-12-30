@@ -19,6 +19,7 @@
 
 package io.mapsmessaging.network.protocol.impl.cot;
 
+import io.mapsmessaging.BuildInfo;
 import io.mapsmessaging.api.MessageBuilder;
 import io.mapsmessaging.api.MessageEvent;
 import io.mapsmessaging.api.Session;
@@ -192,14 +193,35 @@ class CotProtocolOutboundTest {
   }
 
   @Test
-  void gateway_identification_is_not_sent_on_inbound_or_unconfigured_connections() throws Exception {
+  void gateway_identification_is_not_sent_on_inbound_or_disabled_connections() throws Exception {
     try (Fixture inbound = new Fixture(gatewayConfig(), false)) {
       inbound.selected(SelectionKey.OP_WRITE);
       verify(inbound.endpoint, never()).sendPacket(any());
     }
-    try (Fixture outbound = new Fixture(new CotProtocolConfigDTO(), true)) {
+    CotProtocolConfigDTO disabled = new CotProtocolConfigDTO();
+    disabled.getGatewayIdentity().setEnabled(false);
+    try (Fixture outbound = new Fixture(disabled, true)) {
       outbound.selected(SelectionKey.OP_WRITE);
       verify(outbound.endpoint, never()).sendPacket(any());
+    }
+  }
+
+  @Test
+  void unconfigured_outbound_connection_announces_default_build_identity() throws Exception {
+    try (Fixture fixture = new Fixture(new CotProtocolConfigDTO(), true)) {
+      ByteArrayOutputStream wire = new ByteArrayOutputStream();
+      when(fixture.endpoint.sendPacket(any())).thenAnswer(invocation -> {
+        Packet packet = invocation.getArgument(0);
+        byte[] written = new byte[packet.available()];
+        packet.get(written);
+        wire.writeBytes(written);
+        return written.length;
+      });
+      fixture.selected(SelectionKey.OP_WRITE);
+      String xml = wire.toString(StandardCharsets.UTF_8);
+      assertTrue(xml.contains("uid=\"MAPS-TAK-GATEWAY\""));
+      assertTrue(xml.contains("<contact callsign=\"MAPS-TAK\"/>"));
+      assertTrue(xml.contains("<takv device=\"Gateway\" platform=\"MapsMessaging\" os=\"Java\" version=\"" + BuildInfo.getBuildVersion() + "\"/>"));
     }
   }
 

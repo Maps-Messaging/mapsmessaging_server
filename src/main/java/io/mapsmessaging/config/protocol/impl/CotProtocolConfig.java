@@ -56,11 +56,12 @@ public class CotProtocolConfig extends CotProtocolConfigDTO implements Config {
 
   private static CotGatewayIdentityDTO readGatewayIdentity(ConfigurationProperties properties) {
     CotGatewayIdentityDTO identity = new CotGatewayIdentityDTO();
-    identity.setUid(properties.getProperty("uid", null));
-    identity.setCallsign(properties.getProperty("callsign", null));
-    identity.setDevice(properties.getProperty("device", null));
-    identity.setPlatform(properties.getProperty("platform", null));
-    identity.setOs(properties.getProperty("os", null));
+    identity.setEnabled(properties.getBooleanProperty("enabled", identity.isEnabled()));
+    identity.setUid(properties.getProperty("uid", identity.getUid()));
+    identity.setCallsign(properties.getProperty("callsign", identity.getCallsign()));
+    identity.setDevice(properties.getProperty("device", identity.getDevice()));
+    identity.setPlatform(properties.getProperty("platform", identity.getPlatform()));
+    identity.setOs(properties.getProperty("os", identity.getOs()));
     identity.setVersion(properties.getProperty("version", null));
     identity.validate();
     return identity;
@@ -68,12 +69,15 @@ public class CotProtocolConfig extends CotProtocolConfigDTO implements Config {
 
   private static ConfigurationProperties packGatewayIdentity(CotGatewayIdentityDTO identity) {
     ConfigurationProperties properties = new ConfigurationProperties();
+    properties.put("enabled", identity.isEnabled());
     properties.put("uid", identity.getUid());
     properties.put("callsign", identity.getCallsign());
     properties.put("device", identity.getDevice());
     properties.put("platform", identity.getPlatform());
     properties.put("os", identity.getOs());
-    properties.put("version", identity.getVersion());
+    if (identity.configuredVersion() != null) {
+      properties.put("version", identity.configuredVersion());
+    }
     return properties;
   }
 
@@ -81,9 +85,9 @@ public class CotProtocolConfig extends CotProtocolConfigDTO implements Config {
   public boolean update(BaseConfigDTO config) {
     boolean hasChanged = false;
     if (config instanceof CotProtocolConfigDTO newConfig) {
-      CotGatewayIdentityDTO identity = newConfig.getGatewayIdentity();
+      CotGatewayIdentityDTO identity = newConfig.getGatewayIdentity() == null ? new CotGatewayIdentityDTO() : newConfig.getGatewayIdentity();
       if (!Objects.equals(this.gatewayIdentity, identity)) {
-        this.gatewayIdentity = identity == null ? null : readGatewayIdentity(packGatewayIdentity(identity));
+        this.gatewayIdentity = readGatewayIdentity(packGatewayIdentity(identity));
         hasChanged = true;
       }
       if (!this.takHostname.equals(newConfig.getTakHostname())) {

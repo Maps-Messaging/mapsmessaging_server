@@ -19,33 +19,48 @@
 
 package io.mapsmessaging.dto.rest.config.protocol.impl;
 
+import io.mapsmessaging.BuildInfo;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
+import lombok.EqualsAndHashCode;
 
 @Data
+@EqualsAndHashCode(doNotUseGetters = true)
 @Schema(description = "Identity announced once on each outbound CoT connection before application events")
 public class CotGatewayIdentityDTO {
 
-  @Schema(description = "Unique gateway CoT UID", example = "MAPS-SYD-GATEWAY")
-  private String uid;
+  @Schema(description = "Enable gateway identification on outbound connections", defaultValue = "true")
+  private boolean enabled = true;
 
-  @Schema(description = "Gateway callsign", example = "MAPS-SYD")
-  private String callsign;
+  @Schema(description = "Unique gateway CoT UID", defaultValue = "MAPS-TAK-GATEWAY")
+  private String uid = "MAPS-TAK-GATEWAY";
+
+  @Schema(description = "Gateway callsign", defaultValue = "MAPS-TAK")
+  private String callsign = "MAPS-TAK";
 
   @Schema(description = "Gateway device description", example = "Gateway")
-  private String device;
+  private String device = "Gateway";
 
   @Schema(description = "Gateway platform", example = "MapsMessaging")
-  private String platform;
+  private String platform = "MapsMessaging";
 
   @Schema(description = "Gateway operating environment", example = "Java")
-  private String os;
+  private String os = "Java";
 
-  @Schema(description = "Gateway version", example = "4.6.0")
+  @Schema(description = "Gateway version override; defaults to the current server build version")
   private String version;
 
+  public String getVersion() {
+    return version == null ? BuildInfo.getBuildVersion() : version;
+  }
+
+  /** Keep the runtime build default out of persisted YAML unless an override was configured. */
+  public String configuredVersion() {
+    return version;
+  }
+
   public void validate() {
-    if (missing(uid) || missing(callsign) || missing(device) || missing(platform) || missing(os) || missing(version)) {
+    if (enabled && (missing(uid) || missing(callsign) || missing(device) || missing(platform) || missing(os) || missing(getVersion()))) {
       throw new IllegalArgumentException("CoT gatewayIdentity requires uid, callsign, device, platform, os and version");
     }
   }

@@ -19,7 +19,9 @@
 
 package io.mapsmessaging.config.protocol.impl;
 
+import io.mapsmessaging.BuildInfo;
 import io.mapsmessaging.configuration.ConfigurationProperties;
+import io.mapsmessaging.dto.rest.config.protocol.impl.CotGatewayIdentityDTO;
 import io.mapsmessaging.dto.rest.config.protocol.impl.CotProtocolConfigDTO;
 import io.mapsmessaging.dto.rest.config.protocol.impl.NmeaConfigDTO;
 import org.junit.jupiter.api.Test;
@@ -39,8 +41,18 @@ class CotProtocolConfigTest {
     assertEquals("TLSv1.2", config.getTakTlsContext());
     assertNull(config.getTakKeyStore());
     assertNull(config.getTakTrustStore());
-    assertNull(config.getGatewayIdentity());
-    assertFalse(config.toConfigurationProperties().containsKey("gatewayIdentity"));
+    CotGatewayIdentityDTO identity = config.getGatewayIdentity();
+    assertTrue(identity.isEnabled());
+    assertEquals("MAPS-TAK-GATEWAY", identity.getUid());
+    assertEquals("MAPS-TAK", identity.getCallsign());
+    assertEquals("Gateway", identity.getDevice());
+    assertEquals("MapsMessaging", identity.getPlatform());
+    assertEquals("Java", identity.getOs());
+    assertEquals(BuildInfo.getBuildVersion(), identity.getVersion());
+    assertNull(identity.configuredVersion());
+    ConfigurationProperties packed = (ConfigurationProperties) config.toConfigurationProperties().get("gatewayIdentity");
+    assertFalse(packed.containsKey("version"));
+    assertEquals(identity, new CotProtocolConfig(config.toConfigurationProperties()).getGatewayIdentity());
   }
 
   @Test
@@ -80,7 +92,7 @@ class CotProtocolConfigTest {
   }
 
   @Test
-  void gateway_identity_loads_packs_updates_and_can_be_removed() {
+  void gateway_identity_loads_packs_updates_and_can_be_reset() {
     ConfigurationProperties identity = new ConfigurationProperties();
     identity.put("uid", "MAPS-SYD-GATEWAY");
     identity.put("callsign", "MAPS-SYD");
@@ -99,14 +111,30 @@ class CotProtocolConfigTest {
     assertEquals(config.getGatewayIdentity(), empty.getGatewayIdentity());
     assertFalse(empty.update(config));
     assertTrue(empty.update(new CotProtocolConfigDTO()));
-    assertNull(empty.getGatewayIdentity());
+    assertEquals(new CotGatewayIdentityDTO(), empty.getGatewayIdentity());
   }
 
   @Test
-  void incomplete_gateway_identity_is_rejected() {
+  void partial_gateway_identity_overrides_only_supplied_fields() {
     ConfigurationProperties properties = new ConfigurationProperties();
     ConfigurationProperties identity = new ConfigurationProperties();
     identity.put("uid", "gateway");
+    properties.put("gatewayIdentity", identity);
+    CotProtocolConfig config = new CotProtocolConfig(properties);
+    assertEquals("gateway", config.getGatewayIdentity().getUid());
+    assertEquals("MAPS-TAK", config.getGatewayIdentity().getCallsign());
+    assertEquals(BuildInfo.getBuildVersion(), config.getGatewayIdentity().getVersion());
+    identity.put("enabled", false);
+    CotProtocolConfig disabled = new CotProtocolConfig(properties);
+    assertFalse(disabled.getGatewayIdentity().isEnabled());
+    assertFalse(new CotProtocolConfig(disabled.toConfigurationProperties()).getGatewayIdentity().isEnabled());
+  }
+
+  @Test
+  void blank_enabled_gateway_identity_is_rejected() {
+    ConfigurationProperties properties = new ConfigurationProperties();
+    ConfigurationProperties identity = new ConfigurationProperties();
+    identity.put("uid", " ");
     properties.put("gatewayIdentity", identity);
     assertThrows(IllegalArgumentException.class, () -> new CotProtocolConfig(properties));
   }

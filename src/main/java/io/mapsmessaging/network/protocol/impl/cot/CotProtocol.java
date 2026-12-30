@@ -105,8 +105,11 @@ public class CotProtocol extends Protocol {
     this.streamCodec = Objects.requireNonNull(streamCodec, "streamCodec");
     this.selectorTask = new SelectorTask(this, selectorConfig(endPoint));
     this.sessionId = "cot-" + UUID.randomUUID();
-    byte[] identification = outbound && config != null && config.getGatewayIdentity() != null
-        ? streamCodec.encode(gatewayIdentification(config.getGatewayIdentity(), Instant.now())) : null;
+    CotGatewayIdentityDTO identity = config == null ? null : config.getGatewayIdentity();
+    if (identity == null) {
+      identity = new CotGatewayIdentityDTO();
+    }
+    byte[] identification = outbound && identity.isEnabled() ? streamCodec.encode(gatewayIdentification(identity, Instant.now())) : null;
     createSession();
     logger.log(ServerLogMessages.COT_CONNECTION_CREATED, endPoint.getConfig().getUrl());
     if (initialPacket != null && initialPacket.available() > 0) {
