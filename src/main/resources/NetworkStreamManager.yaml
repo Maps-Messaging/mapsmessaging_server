@@ -1,0 +1,19 @@
+---
+NetworkStreamManager:
+  type: NetworkStreamManagerConfigDTO
+  schemaLoadingVersion: 0
+  data: []
+  # Example: GPS daemon feed (remove the empty list and uncomment the source).
+  # data:
+  #   - name: gps
+  #     url: tcp://localhost:2947
+  #     protocol: stream
+  #     topic: /stream/gps
+  #     assemblyType: LINE
+  #     maxBufferSize: 65535
+  #     initialRequest: |
+  #       ?WATCH={"enable":true,"nmea":true}
+  #
+  # For a continuously transmitting GPS socket, omit initialRequest.
+  # Use the normal endpoint configuration fields for transport settings.
+  # Stream protocol loading follows the existing protocol feature gate.

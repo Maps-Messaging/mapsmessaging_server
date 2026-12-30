@@ -221,6 +221,7 @@ public class EndPointConfigFactory {
       case "lora" -> new LoRaProtocolConfig(config);
       case "echo" -> new EchoProtocolConfig(config);
       case "cot" -> new CotProtocolConfig(config);
+      case "stream" -> new StreamProtocolConfig(config);
       case "stogi" -> new StoGiConfig(config);
       case SATELLITE_KEY -> new SatelliteConfig(config);
       case "mavlink" -> new MavlinkConfig(config);

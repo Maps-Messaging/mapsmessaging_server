@@ -14,6 +14,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
     oneOf = {
         FusionManagerConfigDTO.class,
         NetworkConnectionManagerConfigDTO.class,
+        NetworkStreamManagerConfigDTO.class,
         RestApiManagerConfigDTO.class,
         RoutingManagerConfigDTO.class,
         DiscoveryManagerConfigDTO.class,
@@ -35,6 +36,7 @@ import io.swagger.v3.oas.annotations.media.Schema;
         @DiscriminatorMapping(value = "FusionManagerConfigDTO", schema = FusionManagerConfigDTO.class),
         @DiscriminatorMapping(value = "AggregatorManagerConfigDTO", schema = FusionManagerConfigDTO.class),
         @DiscriminatorMapping(value = "NetworkConnectionManagerConfigDTO", schema = NetworkConnectionManagerConfigDTO.class),
+        @DiscriminatorMapping(value = "NetworkStreamManagerConfigDTO", schema = NetworkStreamManagerConfigDTO.class),
         @DiscriminatorMapping(value = "RestApiManagerConfigDTO", schema = RestApiManagerConfigDTO.class),
         @DiscriminatorMapping(value = "RoutingManagerConfigDTO", schema = RoutingManagerConfigDTO.class),
         @DiscriminatorMapping(value = "DiscoveryManagerConfigDTO", schema = DiscoveryManagerConfigDTO.class),

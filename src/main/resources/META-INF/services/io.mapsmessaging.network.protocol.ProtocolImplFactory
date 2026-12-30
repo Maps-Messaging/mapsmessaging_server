@@ -44,6 +44,7 @@ io.mapsmessaging.network.protocol.impl.nmea.NMEAProtocolFactory
 # Cursor-on-Target (TAK) raw XML passthrough ingest
 #
 io.mapsmessaging.network.protocol.impl.cot.CotProtocolFactory
+io.mapsmessaging.network.protocol.impl.stream.StreamProtocolFactory
 
 #
 # OrbComm based protocols to support Satellite communications

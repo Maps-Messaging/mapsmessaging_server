@@ -27,6 +27,7 @@ io.mapsmessaging.config.LicenseConfig
 io.mapsmessaging.config.LoRaDeviceManagerConfig
 io.mapsmessaging.config.MessageDaemonConfig
 io.mapsmessaging.config.NetworkConnectionManagerConfig
+io.mapsmessaging.config.NetworkStreamManagerConfig
 io.mapsmessaging.config.NetworkManagerConfig
 io.mapsmessaging.config.RestApiManagerConfig
 io.mapsmessaging.config.RoutingManagerConfig

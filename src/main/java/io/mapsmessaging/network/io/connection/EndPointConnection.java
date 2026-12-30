@@ -53,6 +53,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Supplier;
 
 import static io.mapsmessaging.network.io.connection.Constants.SCHEDULE_TIME;
 
@@ -98,6 +99,9 @@ public class EndPointConnection extends EndPointServerStatus {
   @Setter
   private State establishingState;
 
+  @Setter
+  private Supplier<State> establishingStateFactory;
+
   public EndPointConnection(
       EndPointURL url,
       EndPointConnectionServerConfigDTO properties,
@@ -123,6 +127,24 @@ public class EndPointConnection extends EndPointServerStatus {
 
     stateMonitor = new StateMonitor(this);
     logger.log(ServerLogMessages.END_POINT_CONNECTION_INITIALISED);
+  }
+
+  public State createEstablishingState() {
+    Supplier<State> factory = establishingStateFactory;
+    if (factory != null) {
+      return factory.get();
+    }
+    return establishingState instanceof Establishing ? new Establishing(this) : establishingState;
+  }
+
+  public boolean scheduleStateIfCurrent(State expected, State next) {
+    synchronized (stateLock) {
+      if (state != expected || !running.get() || paused.get()) {
+        return false;
+      }
+      scheduleState(next);
+      return true;
+    }
   }
 
   public void close() {
