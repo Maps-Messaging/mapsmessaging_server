@@ -29,6 +29,7 @@ import io.mapsmessaging.logging.LoggerFactory;
 import io.mapsmessaging.logging.ServerLogMessages;
 import io.mapsmessaging.network.io.EndPointConnectionFactory;
 import io.mapsmessaging.network.io.connection.EndPointConnection;
+import io.mapsmessaging.network.io.connection.state.State;
 import io.mapsmessaging.network.io.connection.state.StreamEstablishing;
 import io.mapsmessaging.network.io.connection.state.WaitingForPoll;
 import io.mapsmessaging.network.io.connection.state.WaitingForStart;
@@ -73,7 +74,7 @@ public class NetworkStreamManager implements Agent, ServiceManager {
     }
     if (new ProtocolFactory("stream").getBoundedProtocol() == null) {
       configurationErrors = config.getData().size();
-      logger.log(ServerLogMessages.NETWORK_MANAGER_DEVICE_NOT_LOADED, "stream");
+      logger.log(ServerLogMessages.NETWORK_STREAM_PROTOCOL_UNAVAILABLE, configurationErrors);
       return;
     }
     for (EndPointConnectionServerConfigDTO source : config.getData()) {
@@ -95,7 +96,7 @@ public class NetworkStreamManager implements Agent, ServiceManager {
         connections.add(connection);
       } catch (RuntimeException failure) {
         configurationErrors++;
-        logger.log(ServerLogMessages.NETWORK_MANAGER_START_FAILED, failure, source.getName());
+        logger.log(ServerLogMessages.NETWORK_STREAM_CONFIGURATION_FAILED, failure, source.getName());
       }
     }
   }
@@ -129,7 +130,7 @@ public class NetworkStreamManager implements Agent, ServiceManager {
         try {
           protocol.close();
         } catch (IOException failure) {
-          logger.log(ServerLogMessages.END_POINT_CONNECTION_CLOSE_EXCEPTION, failure);
+          logger.log(ServerLogMessages.NETWORK_STREAM_CLOSE_FAILED, failure);
         }
       }
     }
@@ -141,31 +142,51 @@ public class NetworkStreamManager implements Agent, ServiceManager {
 
   @Override
   public SubSystemStatusDTO getStatus() {
-    SubSystemStatusDTO status = new SubSystemStatusDTO();
+    SubSystemStatusDTO status = describeStreams(connections, config.getData().size(), configurationErrors);
     status.setName(getName());
-    if (config.getData().isEmpty()) {
+    return status;
+  }
+
+  static SubSystemStatusDTO describeStreams(List<EndPointConnection> sources, int total, int errors) {
+    SubSystemStatusDTO status = new SubSystemStatusDTO();
+    if (total == 0) {
       status.setStatus(Status.OK);
       status.setComment("No streams configured");
       return status;
     }
-    if (configurationErrors == 0 && !connections.isEmpty()) {
-      if (connections.stream().noneMatch(EndPointConnection::isRunning)) {
-        status.setStatus(Status.STOPPED);
-        return status;
+
+    int established = 0;
+    int waiting = 0;
+    boolean anyRunning = false;
+    boolean allPaused = true;
+    for (EndPointConnection source : sources) {
+      boolean running = source.isRunning();
+      boolean paused = source.isPaused();
+      anyRunning |= running;
+      allPaused &= paused;
+      if (!running || paused) {
+        continue;
       }
-      if (connections.stream().allMatch(EndPointConnection::isPaused)) {
-        status.setStatus(Status.PAUSED);
-        return status;
+      State state = source.getState();
+      if (state instanceof WaitingForPoll || (state != null && "Established".equals(state.getName()))) {
+        established++;
+      } else if (state instanceof WaitingForStart) {
+        waiting++;
       }
     }
-    long established = connections.stream().filter(connection -> connection.isRunning() && !connection.isPaused()
-        && connection.getState() != null && ("Established".equals(connection.getState().getName())
-        || connection.getState() instanceof WaitingForPoll)).count();
-    long waiting = connections.stream().filter(connection -> connection.isRunning() && !connection.isPaused()
-        && connection.getState() instanceof WaitingForStart).count();
-    int total = config.getData().size();
-    status.setStatus(established == total ? Status.OK : established == 0 && (waiting != total || configurationErrors != 0) ? Status.ERROR : Status.WARN);
-    status.setComment(established + " of " + total + " streams established; " + configurationErrors + " configuration errors"
+
+    if (errors == 0 && !sources.isEmpty() && (!anyRunning || allPaused)) {
+      status.setStatus(anyRunning ? Status.PAUSED : Status.STOPPED);
+      return status;
+    }
+    if (established == total) {
+      status.setStatus(Status.OK);
+    } else if (established == 0 && (waiting != total || errors != 0)) {
+      status.setStatus(Status.ERROR);
+    } else {
+      status.setStatus(Status.WARN);
+    }
+    status.setComment(established + " of " + total + " streams established; " + errors + " configuration errors"
         + (waiting == 0 ? "" : "; " + waiting + " awaiting initial connection"));
     return status;
   }

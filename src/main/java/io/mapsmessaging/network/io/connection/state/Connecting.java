@@ -20,6 +20,7 @@
 package io.mapsmessaging.network.io.connection.state;
 
 import io.mapsmessaging.network.io.connection.EndPointConnection;
+import io.mapsmessaging.network.protocol.Protocol;
 import io.mapsmessaging.network.route.link.LinkState;
 
 public class Connecting extends State {
@@ -31,23 +32,24 @@ public class Connecting extends State {
   @Override
   public void execute() {
     String protocol = endPointConnection.getUrl().getProtocol();
-    if (endPointConnection.getProtocol() != null && endPointConnection.getProtocol().isTransportReady()) {
-      endPointConnection.getProtocol().setConnected(true);
+    Protocol currentProtocol = endPointConnection.getProtocol();
+    if (currentProtocol != null && currentProtocol.isTransportReady()) {
+      currentProtocol.setConnected(true);
       return;
     }
-    boolean assumeConnected = (endPointConnection.getProtocol() != null && endPointConnection.getProtocol().getName() != null && endPointConnection.getProtocol().getName().equalsIgnoreCase("CoT"));
+    boolean assumeConnected = currentProtocol != null && "CoT".equalsIgnoreCase(currentProtocol.getName());
     if (protocol.equalsIgnoreCase("udp") ||
         protocol.equalsIgnoreCase("serial") ||
         assumeConnected) {
       // This is a UDP connection, we are connected by default
       try {
-        endPointConnection.handleNewEndPoint(endPointConnection.getProtocol().getEndPoint());
+        endPointConnection.handleNewEndPoint(currentProtocol.getEndPoint());
       } catch (Throwable e) {
         endPointConnection.scheduleState(new Disconnected(endPointConnection));
       }
     }
-    if(protocol.equalsIgnoreCase("noop")) {
-      endPointConnection.getProtocol().setConnected(true);
+    if (protocol.equalsIgnoreCase("noop")) {
+      currentProtocol.setConnected(true);
     }
     // Need to wait for the protocol to be established before we can move on
   }

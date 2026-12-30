@@ -964,6 +964,14 @@ public enum ServerLogMessages implements LogMessage {
 
 
 
+  NETWORK_STREAM_PROTOCOL_UNAVAILABLE(LEVEL.WARN, SERVER_CATEGORY.NETWORK, "Stream protocol unavailable for {} configured sources"),
+  NETWORK_STREAM_CONFIGURATION_FAILED(LEVEL.WARN, SERVER_CATEGORY.NETWORK, "Failed to configure stream source {}"),
+  NETWORK_STREAM_ESTABLISHMENT_FAILED(LEVEL.WARN, SERVER_CATEGORY.NETWORK, "Failed to establish stream connection to {}"),
+  NETWORK_STREAM_CLOSE_FAILED(LEVEL.INFO, SERVER_CATEGORY.NETWORK, "Failed to close stream connection"),
+  NETWORK_STREAM_MESSAGE_DROPPED(LEVEL.INFO, SERVER_CATEGORY.NETWORK, "Dropped stream message for schema {}"),
+  NETWORK_STREAM_MAPPING_FAILED(LEVEL.INFO, SERVER_CATEGORY.NETWORK, "Failed to map stream payload"),
+  NETWORK_STREAM_SESSION_CLOSE_FAILED(LEVEL.TRACE, SERVER_CATEGORY.NETWORK, "Failed to close stream session"),
+
   LAST_LOG_MESSAGE(LEVEL.DEBUG, SERVER_CATEGORY.PROTOCOL, "Last message to make it simpler to add more");
 
   private final @Getter String message;

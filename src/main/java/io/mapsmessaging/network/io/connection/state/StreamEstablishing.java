@@ -64,8 +64,7 @@ public class StreamEstablishing extends State {
     if (endPointConnection.getState() != this || !endPointConnection.isRunning() || endPointConnection.isPaused()) {
       return;
     }
-    endPointConnection.getLogger().log(ServerLogMessages.END_POINT_CONNECTION_PROTOCOL_FAILED,
-        endPointConnection.getUrl(), "stream", failure);
+    endPointConnection.getLogger().log(ServerLogMessages.NETWORK_STREAM_ESTABLISHMENT_FAILED, failure, endPointConnection.getUrl());
     closeProtocol();
     endPointConnection.scheduleStateIfCurrent(this, new Delayed(endPointConnection));
   }
@@ -80,7 +79,7 @@ public class StreamEstablishing extends State {
       try {
         protocol.close();
       } catch (IOException failure) {
-        endPointConnection.getLogger().log(ServerLogMessages.END_POINT_CONNECTION_CLOSE_EXCEPTION, failure);
+        endPointConnection.getLogger().log(ServerLogMessages.NETWORK_STREAM_CLOSE_FAILED, failure);
       }
     }
   }

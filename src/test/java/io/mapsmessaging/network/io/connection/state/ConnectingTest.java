@@ -9,11 +9,32 @@ import org.junit.jupiter.api.Test;
 
 import java.io.IOException;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.argThat;
-import static org.mockito.Mockito.*;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class ConnectingTest {
+
+  @Test
+  void transport_readiness_and_connection_use_the_same_protocol() {
+    EndPointConnection connection = mock(EndPointConnection.class);
+    Protocol original = mock(Protocol.class);
+    Protocol replacement = mock(Protocol.class);
+    when(connection.getUrl()).thenReturn(new EndPointURL("tcp://localhost:1883"));
+    when(connection.getProtocol()).thenReturn(original, replacement);
+    when(original.isTransportReady()).thenReturn(true);
+
+    new Connecting(connection).execute();
+
+    verify(original).setConnected(true);
+    verify(replacement, never()).setConnected(anyBoolean());
+  }
 
   @Test
   void udpAndSerialHandExistingProtocolEndpointToConnection() throws Exception {

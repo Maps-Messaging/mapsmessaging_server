@@ -27,6 +27,7 @@ import io.mapsmessaging.network.admin.EndPointJMX;
 import io.mapsmessaging.network.admin.EndPointManagerJMX;
 import io.mapsmessaging.network.io.*;
 import io.mapsmessaging.network.io.impl.Selector;
+import io.mapsmessaging.network.protocol.Protocol;
 import io.mapsmessaging.network.protocol.impl.proxy.ProxyProtocolInfo;
 
 import java.io.IOException;
@@ -252,7 +253,8 @@ public class TCPEndPoint extends EndPoint {
   }
 
   protected boolean acceptsCleanTransportEof() {
-    return getBoundProtocol() != null && getBoundProtocol().acceptsTransportEof();
+    Protocol protocol = getBoundProtocol();
+    return protocol != null && protocol.acceptsTransportEof();
   }
 
   @Override

@@ -276,7 +276,7 @@ public class StreamProtocol extends Protocol {
     try {
       close();
     } catch (IOException failure) {
-      endPoint.getLogger().log(ServerLogMessages.END_POINT_CONNECTION_CLOSE_EXCEPTION, failure);
+      endPoint.getLogger().log(ServerLogMessages.NETWORK_STREAM_CLOSE_FAILED, failure);
     }
   }
 
@@ -352,8 +352,8 @@ public class StreamProtocol extends Protocol {
   }
 
   private void logMappingFailure(Throwable failure) {
-    endPoint.getLogger().log(ServerLogMessages.SCHEMA_MESSAGE_DROP, config.getSchemaName());
-    endPoint.getLogger().log(ServerLogMessages.MESSAGE_TRANSFORMATION_EXCEPTION, failure);
+    endPoint.getLogger().log(ServerLogMessages.NETWORK_STREAM_MESSAGE_DROPPED, config.getSchemaName());
+    endPoint.getLogger().log(ServerLogMessages.NETWORK_STREAM_MAPPING_FAILED, failure);
   }
 
   private void publishPayload(byte[] payload, StreamSchemaMapping mapping, String topic) throws IOException {
@@ -407,7 +407,7 @@ public class StreamProtocol extends Protocol {
     try {
       SessionManager.getInstance().close(value, false);
     } catch (IOException failure) {
-      endPoint.getLogger().log(ServerLogMessages.SESSION_CLOSE_EXCEPTION, failure);
+      endPoint.getLogger().log(ServerLogMessages.NETWORK_STREAM_SESSION_CLOSE_FAILED, failure);
     }
   }
 
