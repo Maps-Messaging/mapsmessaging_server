@@ -26,6 +26,7 @@ import io.mapsmessaging.api.SessionManager;
 import io.mapsmessaging.api.SubscribedEventManager;
 import io.mapsmessaging.dto.rest.config.network.EndPointConfigDTO;
 import io.mapsmessaging.dto.rest.config.network.EndPointServerConfigDTO;
+import io.mapsmessaging.dto.rest.config.protocol.impl.CotGatewayIdentityDTO;
 import io.mapsmessaging.dto.rest.config.protocol.impl.CotProtocolConfigDTO;
 import io.mapsmessaging.engine.destination.subscription.SubscriptionContext;
 import io.mapsmessaging.network.io.EndPoint;
@@ -157,6 +158,64 @@ class CotProtocolOutboundTest {
     }
   }
 
+  @Test
+  void gateway_identification_precedes_application_events_on_each_outbound_connection() throws Exception {
+    CotProtocolConfigDTO config = gatewayConfig();
+    for (int connection = 0; connection < 2; connection++) {
+      try (Fixture fixture = new Fixture(config, true)) {
+        ByteArrayOutputStream wire = new ByteArrayOutputStream();
+        AtomicInteger allowance = new AtomicInteger(7);
+        AtomicInteger completions = new AtomicInteger();
+        when(fixture.endpoint.sendPacket(any())).thenAnswer(invocation -> {
+          Packet packet = invocation.getArgument(0);
+          int count = Math.min(allowance.get(), packet.available());
+          byte[] written = new byte[count];
+          packet.get(written);
+          wire.writeBytes(written);
+          return count;
+        });
+        fixture.protocol.sendMessage(fixture.delivery(event("SURVEY1", ""), completions::incrementAndGet));
+        fixture.selected(SelectionKey.OP_WRITE);
+        assertEquals(0, completions.get());
+        allowance.set(Integer.MAX_VALUE);
+        fixture.selected(SelectionKey.OP_WRITE);
+        String xml = wire.toString(StandardCharsets.UTF_8);
+        assertTrue(xml.contains("uid=\"MAPS-SYD-GATEWAY\""));
+        assertTrue(xml.contains("<contact callsign=\"MAPS &amp; SYD\"/>"));
+        assertTrue(xml.contains("<takv device=\"Gateway\" platform=\"MapsMessaging\" os=\"Java\" version=\"4.6.0\"/>"));
+        assertTrue(xml.contains("uid='SURVEY1'"));
+        assertTrue(xml.indexOf("uid=\"MAPS-SYD-GATEWAY\"") < xml.indexOf("uid='SURVEY1'"));
+        assertEquals(xml.indexOf("uid=\"MAPS-SYD-GATEWAY\""), xml.lastIndexOf("uid=\"MAPS-SYD-GATEWAY\""));
+        assertEquals(1, completions.get());
+      }
+    }
+  }
+
+  @Test
+  void gateway_identification_is_not_sent_on_inbound_or_unconfigured_connections() throws Exception {
+    try (Fixture inbound = new Fixture(gatewayConfig(), false)) {
+      inbound.selected(SelectionKey.OP_WRITE);
+      verify(inbound.endpoint, never()).sendPacket(any());
+    }
+    try (Fixture outbound = new Fixture(new CotProtocolConfigDTO(), true)) {
+      outbound.selected(SelectionKey.OP_WRITE);
+      verify(outbound.endpoint, never()).sendPacket(any());
+    }
+  }
+
+  private static CotProtocolConfigDTO gatewayConfig() {
+    CotGatewayIdentityDTO identity = new CotGatewayIdentityDTO();
+    identity.setUid("MAPS-SYD-GATEWAY");
+    identity.setCallsign("MAPS & SYD");
+    identity.setDevice("Gateway");
+    identity.setPlatform("MapsMessaging");
+    identity.setOs("Java");
+    identity.setVersion("4.6.0");
+    CotProtocolConfigDTO config = new CotProtocolConfigDTO();
+    config.setGatewayIdentity(identity);
+    return config;
+  }
+
   private static byte[] event(String uid, String text) {
     return ("<event version='2.0' uid='" + uid + "' type='a-f-G-U-C' how='m-g' "
         + "time='2026-10-29T00:00:00Z' start='2026-10-29T00:00:00Z' stale='2026-10-29T00:01:00Z'>"
@@ -174,6 +233,10 @@ class CotProtocolOutboundTest {
     private final Selectable selector;
 
     private Fixture() throws Exception {
+      this(new CotProtocolConfigDTO(), false);
+    }
+
+    private Fixture(CotProtocolConfigDTO protocolConfig, boolean outbound) throws Exception {
       JMXManager.setEnableJMX(false);
       EndPointServerConfigDTO config = mock(EndPointServerConfigDTO.class);
       EndPointConfigDTO buffers = new EndPointConfigDTO("tcp");
@@ -186,7 +249,7 @@ class CotProtocolOutboundTest {
       when(manager.create(any(), any())).thenReturn(session);
       managerStatic = mockStatic(SessionManager.class);
       managerStatic.when(SessionManager::getInstance).thenReturn(manager);
-      protocol = new CotProtocol(endpoint, new Packet(0, false), new CotProtocolConfigDTO());
+      protocol = new CotProtocol(endpoint, new Packet(0, false), protocolConfig, outbound);
       ArgumentCaptor<Selectable> callback = ArgumentCaptor.forClass(Selectable.class);
       verify(endpoint).register(eq(SelectionKey.OP_READ), callback.capture());
       selector = callback.getValue();

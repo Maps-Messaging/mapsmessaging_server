@@ -32,6 +32,7 @@ import io.mapsmessaging.api.transformers.ParsedMessage;
 import io.mapsmessaging.dto.rest.analytics.StatisticsConfigDTO;
 import io.mapsmessaging.dto.rest.config.network.EndPointConfigDTO;
 import io.mapsmessaging.api.message.Message;
+import io.mapsmessaging.dto.rest.config.protocol.impl.CotGatewayIdentityDTO;
 import io.mapsmessaging.dto.rest.config.protocol.impl.CotProtocolConfigDTO;
 import io.mapsmessaging.dto.rest.protocol.ProtocolInformationDTO;
 import io.mapsmessaging.logging.Logger;
@@ -52,6 +53,8 @@ import javax.security.auth.Subject;
 import javax.security.auth.login.LoginException;
 import java.io.IOException;
 import java.nio.channels.SelectionKey;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
@@ -89,17 +92,46 @@ public class CotProtocol extends Protocol {
     this(endPoint, initialPacket, config, new CotXmlStreamCodec(MAX_BUFFER_SIZE));
   }
 
+  CotProtocol(EndPoint endPoint, Packet initialPacket, CotProtocolConfigDTO config, boolean outbound) throws IOException {
+    this(endPoint, initialPacket, config, new CotXmlStreamCodec(MAX_BUFFER_SIZE), outbound);
+  }
+
   CotProtocol(EndPoint endPoint, Packet initialPacket, CotProtocolConfigDTO config, CotStreamCodec streamCodec) throws IOException {
+    this(endPoint, initialPacket, config, streamCodec, false);
+  }
+
+  private CotProtocol(EndPoint endPoint, Packet initialPacket, CotProtocolConfigDTO config, CotStreamCodec streamCodec, boolean outbound) throws IOException {
     super(endPoint, config != null ? config : new CotProtocolConfigDTO());
     this.streamCodec = Objects.requireNonNull(streamCodec, "streamCodec");
     this.selectorTask = new SelectorTask(this, selectorConfig(endPoint));
     this.sessionId = "cot-" + UUID.randomUUID();
+    byte[] identification = outbound && config != null && config.getGatewayIdentity() != null
+        ? streamCodec.encode(gatewayIdentification(config.getGatewayIdentity(), Instant.now())) : null;
     createSession();
     logger.log(ServerLogMessages.COT_CONNECTION_CREATED, endPoint.getConfig().getUrl());
     if (initialPacket != null && initialPacket.available() > 0) {
       appendAndProcess(initialPacket);
     }
     selectorTask.register(SelectionKey.OP_READ);
+    if (identification != null) {
+      // The outbound factory has not returned, so no bridge subscription can queue data ahead of this frame.
+      selectorTask.push(new CotFrame(identification, null, this));
+    }
+  }
+
+  private static byte[] gatewayIdentification(CotGatewayIdentityDTO identity, Instant now) {
+    identity.validate();
+    // A non-location identity announcement uses the TAK unknown-accuracy point convention.
+    String xml = ("<event version=\"2.0\" uid=\"%s\" type=\"a-f-X\" how=\"m-c\" time=\"%s\" start=\"%s\" stale=\"%s\">"
+        + "<point lat=\"0\" lon=\"0\" hae=\"0\" ce=\"9999999\" le=\"9999999\"/><detail><contact callsign=\"%s\"/>"
+        + "<takv device=\"%s\" platform=\"%s\" os=\"%s\" version=\"%s\"/></detail></event>").formatted(
+        escapeAttribute(identity.getUid()), now, now, now.plusSeconds(30), escapeAttribute(identity.getCallsign()),
+        escapeAttribute(identity.getDevice()), escapeAttribute(identity.getPlatform()), escapeAttribute(identity.getOs()), escapeAttribute(identity.getVersion()));
+    return xml.getBytes(StandardCharsets.UTF_8);
+  }
+
+  private static String escapeAttribute(String value) {
+    return value.replace("&", "&amp;").replace("\"", "&quot;").replace("<", "&lt;").replace(">", "&gt;").replace("'", "&apos;");
   }
 
   /** The configured server read buffer size, never smaller than one TLS record and never above the 1 MB cap. */

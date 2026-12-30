@@ -58,7 +58,7 @@ public class CotProtocolFactory extends ProtocolImplFactory {
   @Override
   public Protocol connect(EndPoint endPoint, String sessionId, String username, String password, Map<String, String> topicMap) throws IOException {
     CotProtocolConfigDTO config = (CotProtocolConfigDTO) endPoint.getConfig().getProtocolConfig("cot");
-    CotProtocol protocol = new CotProtocol(endPoint, new Packet(ByteBuffer.allocate(1_048_576)), config);
+    CotProtocol protocol = new CotProtocol(endPoint, new Packet(ByteBuffer.allocate(1_048_576)), config, true);
     if (topicMap != null) {
       topicMap.forEach(protocol::setTopicMapping);
     }

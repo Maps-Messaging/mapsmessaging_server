@@ -51,4 +51,7 @@ public class CotProtocolConfigDTO extends ProtocolConfigDTO {
 
   @Schema(description = "Trust store used to validate the TAK server's certificate. Required when takTlsEnabled is true.")
   protected KeyStoreConfigDTO takTrustStore;
+
+  @Schema(description = "Optional outbound CoT gateway identification; omitted for existing connection behaviour")
+  protected CotGatewayIdentityDTO gatewayIdentity;
 }

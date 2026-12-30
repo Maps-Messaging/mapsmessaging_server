@@ -39,6 +39,8 @@ class CotProtocolConfigTest {
     assertEquals("TLSv1.2", config.getTakTlsContext());
     assertNull(config.getTakKeyStore());
     assertNull(config.getTakTrustStore());
+    assertNull(config.getGatewayIdentity());
+    assertFalse(config.toConfigurationProperties().containsKey("gatewayIdentity"));
   }
 
   @Test
@@ -75,6 +77,38 @@ class CotProtocolConfigTest {
     assertEquals("TLSv1.3", packed.getProperty("takTlsContext"));
     assertTrue(packed.get("takKeyStore") instanceof ConfigurationProperties);
     assertTrue(packed.get("takTrustStore") instanceof ConfigurationProperties);
+  }
+
+  @Test
+  void gateway_identity_loads_packs_updates_and_can_be_removed() {
+    ConfigurationProperties identity = new ConfigurationProperties();
+    identity.put("uid", "MAPS-SYD-GATEWAY");
+    identity.put("callsign", "MAPS-SYD");
+    identity.put("device", "Gateway");
+    identity.put("platform", "MapsMessaging");
+    identity.put("os", "Java");
+    identity.put("version", "4.6.0");
+    ConfigurationProperties properties = new ConfigurationProperties();
+    properties.put("gatewayIdentity", identity);
+    CotProtocolConfig config = new CotProtocolConfig(properties);
+    assertEquals("MAPS-SYD-GATEWAY", config.getGatewayIdentity().getUid());
+    assertEquals("MAPS-SYD", config.getGatewayIdentity().getCallsign());
+    assertEquals(config.getGatewayIdentity(), new CotProtocolConfig(config.toConfigurationProperties()).getGatewayIdentity());
+    CotProtocolConfig empty = new CotProtocolConfig(new ConfigurationProperties());
+    assertTrue(empty.update(config));
+    assertEquals(config.getGatewayIdentity(), empty.getGatewayIdentity());
+    assertFalse(empty.update(config));
+    assertTrue(empty.update(new CotProtocolConfigDTO()));
+    assertNull(empty.getGatewayIdentity());
+  }
+
+  @Test
+  void incomplete_gateway_identity_is_rejected() {
+    ConfigurationProperties properties = new ConfigurationProperties();
+    ConfigurationProperties identity = new ConfigurationProperties();
+    identity.put("uid", "gateway");
+    properties.put("gatewayIdentity", identity);
+    assertThrows(IllegalArgumentException.class, () -> new CotProtocolConfig(properties));
   }
 
   @Test

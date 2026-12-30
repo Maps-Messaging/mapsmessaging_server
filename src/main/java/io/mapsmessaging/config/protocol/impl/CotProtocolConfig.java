@@ -23,7 +23,9 @@ import io.mapsmessaging.config.Config;
 import io.mapsmessaging.config.network.KeyStoreConfig;
 import io.mapsmessaging.configuration.ConfigurationProperties;
 import io.mapsmessaging.dto.rest.config.BaseConfigDTO;
+import io.mapsmessaging.dto.rest.config.protocol.impl.CotGatewayIdentityDTO;
 import io.mapsmessaging.dto.rest.config.protocol.impl.CotProtocolConfigDTO;
+import java.util.Objects;
 
 public class CotProtocolConfig extends CotProtocolConfigDTO implements Config {
 
@@ -34,6 +36,13 @@ public class CotProtocolConfig extends CotProtocolConfigDTO implements Config {
     this.takPort = config.getIntProperty("takPort", takPort);
     this.takTlsEnabled = config.getBooleanProperty("takTlsEnabled", takTlsEnabled);
     this.takTlsContext = config.getProperty("takTlsContext", takTlsContext);
+    Object identity = config.get("gatewayIdentity");
+    if (identity != null) {
+      if (!(identity instanceof ConfigurationProperties properties)) {
+        throw new IllegalArgumentException("Expected a CoT gatewayIdentity mapping");
+      }
+      this.gatewayIdentity = readGatewayIdentity(properties);
+    }
 
     ConfigurationProperties keyStoreProps = (ConfigurationProperties) config.get("takKeyStore");
     if (keyStoreProps != null) {
@@ -45,10 +54,38 @@ public class CotProtocolConfig extends CotProtocolConfigDTO implements Config {
     }
   }
 
+  private static CotGatewayIdentityDTO readGatewayIdentity(ConfigurationProperties properties) {
+    CotGatewayIdentityDTO identity = new CotGatewayIdentityDTO();
+    identity.setUid(properties.getProperty("uid", null));
+    identity.setCallsign(properties.getProperty("callsign", null));
+    identity.setDevice(properties.getProperty("device", null));
+    identity.setPlatform(properties.getProperty("platform", null));
+    identity.setOs(properties.getProperty("os", null));
+    identity.setVersion(properties.getProperty("version", null));
+    identity.validate();
+    return identity;
+  }
+
+  private static ConfigurationProperties packGatewayIdentity(CotGatewayIdentityDTO identity) {
+    ConfigurationProperties properties = new ConfigurationProperties();
+    properties.put("uid", identity.getUid());
+    properties.put("callsign", identity.getCallsign());
+    properties.put("device", identity.getDevice());
+    properties.put("platform", identity.getPlatform());
+    properties.put("os", identity.getOs());
+    properties.put("version", identity.getVersion());
+    return properties;
+  }
+
   @Override
   public boolean update(BaseConfigDTO config) {
     boolean hasChanged = false;
     if (config instanceof CotProtocolConfigDTO newConfig) {
+      CotGatewayIdentityDTO identity = newConfig.getGatewayIdentity();
+      if (!Objects.equals(this.gatewayIdentity, identity)) {
+        this.gatewayIdentity = identity == null ? null : readGatewayIdentity(packGatewayIdentity(identity));
+        hasChanged = true;
+      }
       if (!this.takHostname.equals(newConfig.getTakHostname())) {
         this.takHostname = newConfig.getTakHostname();
         hasChanged = true;
@@ -86,6 +123,9 @@ public class CotProtocolConfig extends CotProtocolConfigDTO implements Config {
     properties.put("takPort", this.takPort);
     properties.put("takTlsEnabled", this.takTlsEnabled);
     properties.put("takTlsContext", this.takTlsContext);
+    if (this.gatewayIdentity != null) {
+      properties.put("gatewayIdentity", packGatewayIdentity(this.gatewayIdentity));
+    }
     if (this.takKeyStore != null) {
       properties.put("takKeyStore", ((Config) this.takKeyStore).toConfigurationProperties());
     }
