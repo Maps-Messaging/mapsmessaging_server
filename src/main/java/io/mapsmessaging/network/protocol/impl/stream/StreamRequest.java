@@ -27,9 +27,15 @@ import java.net.SocketAddress;
 public final class StreamRequest implements ServerPacket {
 
   private final byte[] payload;
+  private final Runnable completion;
 
   public StreamRequest(byte[] payload) {
+    this(payload, null);
+  }
+
+  public StreamRequest(byte[] payload, Runnable completion) {
     this.payload = payload.clone();
+    this.completion = completion;
   }
 
   @Override
@@ -40,7 +46,9 @@ public final class StreamRequest implements ServerPacket {
 
   @Override
   public void complete() {
-    // No protocol acknowledgement is expected for the initial request.
+    if (completion != null) {
+      completion.run();
+    }
   }
 
   @Override

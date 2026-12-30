@@ -20,6 +20,7 @@
 package io.mapsmessaging.network.protocol.impl.stream;
 
 import io.mapsmessaging.dto.rest.config.protocol.impl.StreamProtocolConfigDTO;
+import io.mapsmessaging.network.StreamSourceAddress;
 import io.mapsmessaging.network.io.EndPoint;
 import io.mapsmessaging.network.io.Packet;
 import io.mapsmessaging.network.protocol.Protocol;
@@ -46,10 +47,23 @@ public class StreamProtocolFactory extends ProtocolImplFactory {
         || endPoint.getConfig().getEndPointConfig() == null) {
       throw new IOException("Invalid stream configuration");
     }
-    if (config.getInitialRequest().getBytes(StandardCharsets.UTF_8).length > endPoint.getConfig().getEndPointConfig().getServerWriteBufferSize()) {
+    String url = endPoint.getConfig().getUrl();
+    boolean http = StreamSourceAddress.isHttp(url);
+    boolean webSocket = StreamSourceAddress.isWebSocket(url);
+    if ((http || webSocket) && (config.getResponseTimeout() <= 0 || config.getPollInterval() < 0 || endPoint.isUDP())) {
+      throw new IOException("Invalid web stream configuration");
+    }
+    if (!http && config.getPollInterval() != 0) {
+      throw new IOException("Polling requires an HTTP or HTTPS source");
+    }
+    if (!http && !webSocket && config.getInitialRequest().getBytes(StandardCharsets.UTF_8).length > endPoint.getConfig().getEndPointConfig().getServerWriteBufferSize()) {
       throw new IOException("Stream initial request exceeds configured write buffer");
     }
-    return new StreamProtocol(endPoint, config);
+    try {
+      return new StreamProtocol(endPoint, config);
+    } catch (IllegalArgumentException failure) {
+      throw new IOException("Invalid stream source configuration", failure);
+    }
   }
 
   @Override

@@ -17,3 +17,36 @@ NetworkStreamManager:
   # For a continuously transmitting GPS socket, omit initialRequest.
   # Use the normal endpoint configuration fields for transport settings.
   # Stream protocol loading follows the existing protocol feature gate.
+  #
+  # HTTP / HTTPS REST polling (milliseconds between successful polls).
+  #   - name: earthquake-poll
+  #     url: https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_hour.geojson
+  #     protocol: stream
+  #     topic: /stream/earthquakes
+  #     pollInterval: 60000
+  #     responseTimeout: 30000
+  #     maxBufferSize: 1048576
+  #     httpHeaders:
+  #       Accept: application/geo+json
+  #
+  # HTTP streaming: pollInterval: 0. AUTO decodes text/event-stream as SSE
+  # and other continuous bodies as LF/CRLF-delimited records.
+  #   - name: events
+  #     url: https://stream.wikimedia.org/v2/stream/recentchange
+  #     protocol: stream
+  #     topic: /stream/wikimedia
+  #     assemblyType: AUTO
+  #     httpHeaders:
+  #       Accept: text/event-stream
+  #
+  # Outbound WebSocket: AUTO publishes one complete WebSocket message.
+  # The initialRequest is sent as a masked text frame after the upgrade.
+  #   - name: market
+  #     url: wss://ws.kraken.com/v2
+  #     protocol: stream
+  #     topic: /stream/market
+  #     initialRequest: '{"method":"subscribe","params":{"channel":"ticker","symbol":["BTC/USD"]}}'
+  #
+  # Existing TLS configuration and trust-store settings apply to HTTPS/WSS.
+  # Redirects, content compression, HTTP/2 and WebSocket extensions are not
+  # supported by this initial implementation. HTTP requests use Connection: close.

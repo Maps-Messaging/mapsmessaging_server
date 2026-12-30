@@ -46,15 +46,28 @@ public class StreamEstablishing extends State {
         throw new IOException("Connection has no stream protocol");
       }
       stream.startStream();
-      if (!endPointConnection.scheduleStateIfCurrent(this, new Established(endPointConnection))) {
-        closeProtocol();
-      }
+      stream.getReady().whenComplete((ignored, failure) -> {
+        if (failure == null) {
+          if (!endPointConnection.scheduleStateIfCurrent(this, new Established(endPointConnection))) {
+            closeProtocol();
+          }
+        } else {
+          fail(failure);
+        }
+      });
     } catch (IOException | RuntimeException failure) {
-      endPointConnection.getLogger().log(ServerLogMessages.END_POINT_CONNECTION_PROTOCOL_FAILED,
-          endPointConnection.getUrl(), "stream", failure);
-      closeProtocol();
-      endPointConnection.scheduleStateIfCurrent(this, new Delayed(endPointConnection));
+      fail(failure);
     }
+  }
+
+  private void fail(Throwable failure) {
+    if (endPointConnection.getState() != this || !endPointConnection.isRunning() || endPointConnection.isPaused()) {
+      return;
+    }
+    endPointConnection.getLogger().log(ServerLogMessages.END_POINT_CONNECTION_PROTOCOL_FAILED,
+        endPointConnection.getUrl(), "stream", failure);
+    closeProtocol();
+    endPointConnection.scheduleStateIfCurrent(this, new Delayed(endPointConnection));
   }
 
   @Override

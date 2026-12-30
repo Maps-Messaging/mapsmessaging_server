@@ -96,7 +96,7 @@ public class StateMonitor implements Runnable {
 
     if (state.getName() != null &&
         (state.getName().equals("Established") ||
-            state.getName().equals("Holding"))) {
+            state.getName().equals("Holding") || state instanceof WaitingForPoll)) {
       lastState = state;
       return;
     }

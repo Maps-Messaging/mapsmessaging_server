@@ -92,6 +92,16 @@ public final class StreamAssembler {
     }
   }
 
+  /** A complete HTTP body may end without the final line delimiter. */
+  public void finish(StreamPayloadHandler handler) throws IOException {
+    if (type == StreamAssemblyType.LINE && payload.size() > 0) {
+      line((byte) '\n', handler);
+    } else if (depth != 0 || prefixBytes != 0 || readingPayload || payload.size() != 0) {
+      reset();
+      throw new IOException("Incomplete stream frame at end of response");
+    }
+  }
+
   private void line(byte value, StreamPayloadHandler handler) throws IOException {
     if (value == '\n') {
       byte[] bytes = payload.toByteArray();

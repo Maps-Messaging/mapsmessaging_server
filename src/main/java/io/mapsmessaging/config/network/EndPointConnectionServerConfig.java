@@ -33,7 +33,11 @@ import java.util.List;
 public class EndPointConnectionServerConfig extends EndPointConnectionServerConfigDTO implements Config {
 
   public EndPointConnectionServerConfig(ConfigurationProperties props) {
-    EndPointConfigFactory.unpack(props, this);
+    this(props, null);
+  }
+
+  public EndPointConnectionServerConfig(ConfigurationProperties props, String transportUrl) {
+    EndPointConfigFactory.unpack(props, this, transportUrl);
     this.authConfig = new AuthConfig(props);
     this.linkTransformation = props.getProperty("transformation", "");
     this.pluginConnection = props.getBooleanProperty("plugin", false);

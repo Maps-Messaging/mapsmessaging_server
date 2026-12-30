@@ -33,10 +33,13 @@ import io.mapsmessaging.network.io.connection.state.Connected;
 import io.mapsmessaging.network.io.connection.state.Connecting;
 import io.mapsmessaging.network.io.connection.state.Delayed;
 import io.mapsmessaging.network.io.connection.state.Disconnected;
+import io.mapsmessaging.network.io.connection.state.Established;
 import io.mapsmessaging.network.io.connection.state.Establishing;
 import io.mapsmessaging.network.io.connection.state.Shutdown;
 import io.mapsmessaging.network.io.connection.state.State;
 import io.mapsmessaging.network.io.connection.state.StateMonitor;
+import io.mapsmessaging.network.io.connection.state.StreamEstablishing;
+import io.mapsmessaging.network.io.connection.state.WaitingForPoll;
 import io.mapsmessaging.network.io.impl.SelectorLoadManager;
 import io.mapsmessaging.network.protocol.Protocol;
 import io.mapsmessaging.utilities.stats.StatsFactory;
@@ -143,6 +146,19 @@ public class EndPointConnection extends EndPointServerStatus {
         return false;
       }
       scheduleState(next);
+      return true;
+    }
+  }
+
+  /** Retire a completed polling connection without treating its planned close as a failure. */
+  public boolean completePoll(Protocol completed, long interval) {
+    synchronized (stateLock) {
+      if (!running.get() || paused.get() || protocol != completed || endPoint != completed.getEndPoint()
+          || !(state instanceof Established || state instanceof StreamEstablishing)) {
+        return false;
+      }
+      endPoint = null;
+      scheduleState(new WaitingForPoll(this), interval);
       return true;
     }
   }

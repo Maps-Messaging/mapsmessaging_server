@@ -85,6 +85,10 @@ public class EndPointConfigFactory {
   }
 
   public static void unpack(ConfigurationProperties config, EndPointServerConfigDTO server) {
+    unpack(config, server, null);
+  }
+
+  public static void unpack(ConfigurationProperties config, EndPointServerConfigDTO server, String transportUrl) {
     server.setName(config.getProperty("name"));
     server.setUrl(config.getProperty("url"));
     if(server.getUrl() == null){
@@ -96,7 +100,8 @@ public class EndPointConfigFactory {
     server.setSelectorTaskWait(config.getIntProperty("selectorTaskWait", config.getIntProperty("taskWait", server.getSelectorTaskWait())));
     server.setAuthenticationRealm(config.getProperty("auth", ""));
 
-    server.setEndPointConfig( server.getUrl() != null ? createEndPointConfig(server.getUrl(), config) : null);
+    String endpointUrl = transportUrl == null ? server.getUrl() : transportUrl;
+    server.setEndPointConfig(endpointUrl != null ? createEndPointConfig(endpointUrl, config) : null);
 
     ConfigurationProperties saslConfiguration = (ConfigurationProperties) config.get("sasl");
     if (saslConfiguration != null) {

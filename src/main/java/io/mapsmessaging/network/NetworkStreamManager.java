@@ -29,6 +29,7 @@ import io.mapsmessaging.logging.ServerLogMessages;
 import io.mapsmessaging.network.io.EndPointConnectionFactory;
 import io.mapsmessaging.network.io.connection.EndPointConnection;
 import io.mapsmessaging.network.io.connection.state.StreamEstablishing;
+import io.mapsmessaging.network.io.connection.state.WaitingForPoll;
 import io.mapsmessaging.network.io.impl.SelectorLoadManager;
 import io.mapsmessaging.network.protocol.Protocol;
 import io.mapsmessaging.network.protocol.ProtocolFactory;
@@ -78,7 +79,7 @@ public class NetworkStreamManager implements Agent, ServiceManager {
             || source.isPluginConnection() || !source.getLinkConfigs().isEmpty()) {
           throw new IllegalArgumentException("Stream source requires a single stream protocol and no messaging links");
         }
-        EndPointURL url = new EndPointURL(source.getUrl());
+        EndPointURL url = new EndPointURL(StreamSourceAddress.transportUrl(source.getUrl()));
         EndPointConnectionFactory factory = factories.stream()
             .filter(candidate -> candidate.getName().equals(url.getProtocol()))
             .findFirst()
@@ -142,7 +143,8 @@ public class NetworkStreamManager implements Agent, ServiceManager {
       }
     }
     long established = connections.stream().filter(connection -> connection.isRunning() && !connection.isPaused()
-        && connection.getState() != null && "Established".equals(connection.getState().getName())).count();
+        && connection.getState() != null && ("Established".equals(connection.getState().getName())
+        || connection.getState() instanceof WaitingForPoll)).count();
     int total = config.getData().size();
     status.setStatus(established == total ? Status.OK : established == 0 ? Status.ERROR : Status.WARN);
     status.setComment(established + " of " + total + " streams established; " + configurationErrors + " configuration errors");

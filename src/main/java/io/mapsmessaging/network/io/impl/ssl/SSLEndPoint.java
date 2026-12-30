@@ -140,7 +140,7 @@ public class SSLEndPoint extends TCPEndPoint implements BufferedReadEndPoint {
     boolean handshakeData = handshakeManager instanceof SSLHandshakeManagerFinished
         ? handshakeBuffer.hasRemaining()
         : handshakeBuffer.position() > 0;
-    return handshakeData || encryptedIn.position() > 0;
+    return handshakeData || encryptedIn.position() > 0 || (acceptsCleanTransportEof() && sslEngine.isInboundDone());
   }
 
   boolean hasPendingEncryptedOutput() {
@@ -225,6 +225,10 @@ public class SSLEndPoint extends TCPEndPoint implements BufferedReadEndPoint {
 
   @Override
   protected int readBuffer(ByteBuffer applicationIn) throws IOException {
+    if (acceptsCleanTransportEof() && sslEngine.isInboundDone()) {
+      return -1;
+    }
+    int initialPosition = applicationIn.position();
     int response = super.readBuffer(encryptedIn);
     logger.log(ServerLogMessages.SSL_READ_ENCRYPTED, response, encryptedIn.position(), encryptedIn.limit());
     if (response > 0 || encryptedIn.position() != 0) {
@@ -239,6 +243,11 @@ public class SSLEndPoint extends TCPEndPoint implements BufferedReadEndPoint {
         int beforeOut = applicationIn.position();
 
         result = sslEngine.unwrap(encryptedIn, applicationIn);
+        if (result.getStatus() == Status.CLOSED && acceptsCleanTransportEof()) {
+          encryptedIn.compact();
+          int produced = applicationIn.position() - initialPosition;
+          return produced > 0 ? produced : -1;
+        }
         handleSSLEngineResult(result);
 
         if (result.getStatus() == Status.BUFFER_UNDERFLOW) {

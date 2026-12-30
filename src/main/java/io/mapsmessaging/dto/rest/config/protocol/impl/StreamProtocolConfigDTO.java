@@ -24,6 +24,9 @@ import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 @Data
 @EqualsAndHashCode(callSuper = true)
 @Schema(description = "Configuration for a generic external stream source.")
@@ -36,7 +39,7 @@ public class StreamProtocolConfigDTO extends ProtocolConfigDTO {
   @Schema(description = "Local destination topic", requiredMode = Schema.RequiredMode.REQUIRED, minLength = 1, example = "/stream/gps")
   protected String topic = "";
 
-  @Schema(description = "Frame assembly. AUTO selects LINE for streams and NOOP for datagrams.", defaultValue = "AUTO")
+  @Schema(description = "Frame assembly. AUTO selects LINE for raw streams, whole datagrams/WebSocket messages, complete HTTP poll responses, and SSE or lines for continuous HTTP.", defaultValue = "AUTO")
   protected StreamAssemblyType assemblyType = StreamAssemblyType.AUTO;
 
   @Schema(description = "Maximum assembled payload size in bytes", minimum = "1", defaultValue = "65535")
@@ -48,6 +51,24 @@ public class StreamProtocolConfigDTO extends ProtocolConfigDTO {
   @Schema(description = "Length prefix byte order", defaultValue = "BIG")
   protected StreamEndianness endianness = StreamEndianness.BIG;
 
-  @Schema(description = "Optional UTF-8 request sent once after each connection is established")
+  @Schema(description = "Optional UTF-8 request sent once after each raw connection or WebSocket upgrade")
   protected String initialRequest = "";
+
+  @Schema(description = "HTTP request method; WebSocket upgrades always use GET", defaultValue = "GET")
+  protected String httpMethod = "GET";
+
+  @Schema(description = "Additional HTTP or WebSocket upgrade request headers")
+  protected Map<String, String> httpHeaders = new LinkedHashMap<>();
+
+  @Schema(description = "Optional UTF-8 HTTP request body")
+  protected String httpBody = "";
+
+  @Schema(description = "Milliseconds between successful HTTP polls; zero selects continuous HTTP streaming", minimum = "0", defaultValue = "0")
+  protected long pollInterval = 0;
+
+  @Schema(description = "HTTP response or WebSocket upgrade timeout in milliseconds", minimum = "1", defaultValue = "30000")
+  protected long responseTimeout = 30000;
+
+  @Schema(description = "Optional requested WebSocket subprotocol")
+  protected String webSocketSubprotocol = "";
 }

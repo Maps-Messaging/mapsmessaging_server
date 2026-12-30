@@ -20,12 +20,14 @@
 package io.mapsmessaging.config.protocol.impl;
 
 import io.mapsmessaging.config.Config;
+import io.mapsmessaging.config.ConfigHelper;
 import io.mapsmessaging.configuration.ConfigurationProperties;
 import io.mapsmessaging.dto.rest.config.BaseConfigDTO;
 import io.mapsmessaging.dto.rest.config.protocol.impl.StreamAssemblyType;
 import io.mapsmessaging.dto.rest.config.protocol.impl.StreamEndianness;
 import io.mapsmessaging.dto.rest.config.protocol.impl.StreamProtocolConfigDTO;
 
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Objects;
 
@@ -39,6 +41,17 @@ public class StreamProtocolConfig extends StreamProtocolConfigDTO implements Con
     lengthFieldSize = config.getIntProperty("lengthFieldSize", lengthFieldSize);
     endianness = StreamEndianness.valueOf(config.getProperty("endianness", endianness.name()).toUpperCase(Locale.ROOT));
     initialRequest = config.getProperty("initialRequest", initialRequest);
+    httpMethod = config.getProperty("httpMethod", httpMethod);
+    httpBody = config.getProperty("httpBody", httpBody);
+    pollInterval = config.getLongProperty("pollInterval", pollInterval);
+    responseTimeout = config.getLongProperty("responseTimeout", responseTimeout);
+    webSocketSubprotocol = config.getProperty("webSocketSubprotocol", webSocketSubprotocol);
+    Object headers = config.get("httpHeaders");
+    if (headers instanceof ConfigurationProperties headerProperties) {
+      ConfigHelper.buildMap(headerProperties).forEach((name, value) -> httpHeaders.put(name, Objects.toString(value, "")));
+    } else if (headers != null) {
+      throw new IllegalArgumentException("httpHeaders must be a map");
+    }
   }
 
   @Override
@@ -48,13 +61,22 @@ public class StreamProtocolConfig extends StreamProtocolConfigDTO implements Con
     }
     boolean changed = !Objects.equals(topic, updated.getTopic()) || assemblyType != updated.getAssemblyType()
         || maxBufferSize != updated.getMaxBufferSize() || lengthFieldSize != updated.getLengthFieldSize()
-        || endianness != updated.getEndianness() || !Objects.equals(initialRequest, updated.getInitialRequest());
+        || endianness != updated.getEndianness() || !Objects.equals(initialRequest, updated.getInitialRequest())
+        || !Objects.equals(httpMethod, updated.getHttpMethod()) || !Objects.equals(httpHeaders, updated.getHttpHeaders())
+        || !Objects.equals(httpBody, updated.getHttpBody()) || pollInterval != updated.getPollInterval()
+        || responseTimeout != updated.getResponseTimeout() || !Objects.equals(webSocketSubprotocol, updated.getWebSocketSubprotocol());
     topic = updated.getTopic();
     assemblyType = updated.getAssemblyType();
     maxBufferSize = updated.getMaxBufferSize();
     lengthFieldSize = updated.getLengthFieldSize();
     endianness = updated.getEndianness();
     initialRequest = updated.getInitialRequest();
+    httpMethod = updated.getHttpMethod();
+    httpHeaders = updated.getHttpHeaders() == null ? new LinkedHashMap<>() : new LinkedHashMap<>(updated.getHttpHeaders());
+    httpBody = updated.getHttpBody();
+    pollInterval = updated.getPollInterval();
+    responseTimeout = updated.getResponseTimeout();
+    webSocketSubprotocol = updated.getWebSocketSubprotocol();
     return ProtocolConfigFactory.update(this, updated) || changed;
   }
 
@@ -68,6 +90,12 @@ public class StreamProtocolConfig extends StreamProtocolConfigDTO implements Con
     properties.put("lengthFieldSize", lengthFieldSize);
     properties.put("endianness", endianness.name());
     properties.put("initialRequest", initialRequest);
+    properties.put("httpMethod", httpMethod);
+    properties.put("httpHeaders", new ConfigurationProperties(new LinkedHashMap<String, Object>(httpHeaders)));
+    properties.put("httpBody", httpBody);
+    properties.put("pollInterval", pollInterval);
+    properties.put("responseTimeout", responseTimeout);
+    properties.put("webSocketSubprotocol", webSocketSubprotocol);
     return properties;
   }
 }

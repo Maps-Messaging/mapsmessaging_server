@@ -24,6 +24,7 @@ import io.mapsmessaging.configuration.ConfigurationProperties;
 import io.mapsmessaging.dto.rest.config.BaseConfigDTO;
 import io.mapsmessaging.dto.rest.config.NetworkStreamManagerConfigDTO;
 import io.mapsmessaging.license.FeatureManager;
+import io.mapsmessaging.network.StreamSourceAddress;
 import io.mapsmessaging.utilities.configuration.ConfigurationManager;
 
 import java.io.IOException;
@@ -43,13 +44,17 @@ public class NetworkStreamManagerConfig extends NetworkStreamManagerConfigDTO im
         if (!(entry instanceof ConfigurationProperties config)) {
           throw new IllegalArgumentException("Stream source must be a configuration object");
         }
-        data.add(new EndPointConnectionServerConfig(config));
+        data.add(loadSource(config));
       }
     } else if (sources instanceof ConfigurationProperties config) {
-      data.add(new EndPointConnectionServerConfig(config));
+      data.add(loadSource(config));
     } else if (sources != null) {
       throw new IllegalArgumentException("NetworkStreamManager.data must be a list of stream sources");
     }
+  }
+
+  private static EndPointConnectionServerConfig loadSource(ConfigurationProperties config) {
+    return new EndPointConnectionServerConfig(config, StreamSourceAddress.transportUrl(config.getProperty("url")));
   }
 
   public static NetworkStreamManagerConfig getInstance() {

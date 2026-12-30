@@ -158,7 +158,11 @@ public class ReadTask implements Selectable {
         handleDataToProcess(response);
       } else if (response < 0) {
         logger.log(READ_TASK_NEGATIVE_CLOSE);
-        closeProtocol();
+        try {
+          selectorCallback.endOfInput();
+        } catch (IOException failure) {
+          logger.log(ServerLogMessages.END_POINT_CLOSE_EXCEPTION, failure);
+        }
         return;
       } else {
         logger.log(READ_TASK_ZERO_BYTE, packet.position(), packet.limit(), packet.capacity());

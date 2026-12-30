@@ -33,11 +33,16 @@ import io.mapsmessaging.dto.rest.protocol.ProtocolInformationDTO;
 import io.mapsmessaging.engine.destination.MessageOverrides;
 import io.mapsmessaging.logging.ServerLogMessages;
 import io.mapsmessaging.network.ProtocolClientConnection;
+import io.mapsmessaging.network.StreamSourceAddress;
 import io.mapsmessaging.network.io.EndPoint;
 import io.mapsmessaging.network.io.Packet;
 import io.mapsmessaging.network.io.StreamEndPoint;
+import io.mapsmessaging.network.io.connection.EndPointConnection;
 import io.mapsmessaging.network.io.impl.SelectorTask;
 import io.mapsmessaging.network.protocol.Protocol;
+import io.mapsmessaging.network.protocol.impl.http.HttpStreamClient;
+import io.mapsmessaging.network.protocol.impl.websockets.endpoint.WebSocketStreamClient;
+import io.mapsmessaging.utilities.threads.SimpleTaskScheduler;
 
 import javax.security.auth.Subject;
 import java.io.IOException;
@@ -46,6 +51,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
@@ -56,9 +62,14 @@ public class StreamProtocol extends Protocol {
   private final String sessionId = "stream-" + UUID.randomUUID();
   private final Object lifecycleLock = new Object();
   private final byte[] initialRequest;
+  private final StreamWireClient wireClient;
+  private final CompletableFuture<Void> ready = new CompletableFuture<>();
+  private Future<?> deadline;
+  private long deadlineGeneration;
+  private boolean closingDeadline;
   private volatile Session session;
   private volatile Destination destination;
-  private boolean closed;
+  private volatile boolean closed;
 
   public StreamProtocol(EndPoint endPoint, StreamProtocolConfigDTO config) throws IOException {
     super(endPoint, config);
@@ -71,11 +82,33 @@ public class StreamProtocol extends Protocol {
     buffers.setServerReadBufferSize(Math.max(minimumRead, configured.getServerReadBufferSize()));
     buffers.setServerWriteBufferSize(configured.getServerWriteBufferSize());
     selectorTask = new SelectorTask(this, buffers, endPoint.isUDP());
+    String url = endPoint.getConfig().getUrl();
+    if (StreamSourceAddress.isHttp(url)) {
+      wireClient = new HttpStreamClient(StreamSourceAddress.webUri(url), config, this::publish);
+    } else if (StreamSourceAddress.isWebSocket(url)) {
+      wireClient = new WebSocketStreamClient(StreamSourceAddress.webUri(url), config, this::publish, this::queueFrame, this::closeQuietly);
+    } else {
+      wireClient = null;
+    }
   }
 
   @Override
   public boolean isTransportReady() {
     return true;
+  }
+
+  @Override
+  public boolean acceptsTransportEof() {
+    return wireClient instanceof HttpStreamClient;
+  }
+
+  public CompletableFuture<Void> getReady() {
+    return ready;
+  }
+
+  @Override
+  public boolean isReadPaused() {
+    return closed || (wireClient != null && wireClient.isClosing());
   }
 
   /** Called from the connection establishment state, before any read is registered. */
@@ -111,8 +144,11 @@ public class StreamProtocol extends Protocol {
         destination = resolved;
         installed = true;
         completedConnection();
-        if (initialRequest.length > 0) {
-          selectorTask.push(new StreamRequest(initialRequest));
+        if (wireClient != null) {
+          armDeadline(config.getResponseTimeout());
+          queueFrame(wireClient.request(), null);
+        } else if (initialRequest.length > 0) {
+          queueFrame(initialRequest, null);
         }
         registerStreamRead();
       }
@@ -126,6 +162,9 @@ public class StreamProtocol extends Protocol {
         closeSession(created);
       }
     }
+    if (wireClient == null) {
+      ready.complete(null);
+    }
   }
 
   private void registerStreamRead() throws IOException {
@@ -138,11 +177,99 @@ public class StreamProtocol extends Protocol {
 
   @Override
   public boolean processPacket(Packet packet) throws IOException {
-    assembler.accept(packet.getRawBuffer(), this::publish);
+    if (closed) {
+      packet.position(packet.limit());
+      return true;
+    }
+    if (wireClient == null) {
+      assembler.accept(packet.getRawBuffer(), this::publish);
+    } else {
+      wireClient.receive(packet);
+      checkWireProgress();
+    }
     if (endPoint instanceof StreamEndPoint && !endPoint.isClosed()) {
       registerStreamRead();
     }
     return true;
+  }
+
+  @Override
+  public void endOfInput() throws IOException {
+    try {
+      if (wireClient != null && !closed) {
+        wireClient.endOfInput();
+        checkWireProgress();
+      }
+    } finally {
+      close();
+    }
+  }
+
+  private void checkWireProgress() throws IOException {
+    if (closed) {
+      return;
+    }
+    if (wireClient.isReady() && ready.complete(null) && config.getPollInterval() == 0) {
+      cancelDeadline();
+    }
+    if (wireClient.isComplete()) {
+      if (config.getPollInterval() > 0 && endPoint.getServer() instanceof EndPointConnection connection) {
+        connection.completePoll(this, config.getPollInterval());
+      }
+      close();
+    } else if (wireClient.isClosing() && !closingDeadline) {
+      closingDeadline = true;
+      armDeadline(Math.min(5000, config.getResponseTimeout()));
+    }
+  }
+
+  private void queueFrame(byte[] bytes, Runnable completion) {
+    if (!closed) {
+      selectorTask.push(new StreamRequest(bytes, completion));
+    }
+  }
+
+  private void armDeadline(long delay) {
+    synchronized (lifecycleLock) {
+      if (closed) {
+        return;
+      }
+      cancelDeadline();
+      long generation = deadlineGeneration;
+      deadline = SimpleTaskScheduler.getInstance().schedule(() -> {
+        synchronized (lifecycleLock) {
+          if (closed || generation != deadlineGeneration) {
+            return;
+          }
+        }
+        endPoint.executeOnSelector(() -> {
+          synchronized (lifecycleLock) {
+            if (closed || generation != deadlineGeneration) {
+              return;
+            }
+          }
+          closeQuietly();
+        });
+      }, delay, TimeUnit.MILLISECONDS);
+    }
+  }
+
+  private void cancelDeadline() {
+    synchronized (lifecycleLock) {
+      deadlineGeneration++;
+      if (deadline != null) {
+        deadline.cancel(false);
+        deadline = null;
+      }
+    }
+  }
+
+  private void closeQuietly() {
+    try {
+      close();
+    } catch (IOException failure) {
+      endPoint.getLogger().log(ServerLogMessages.END_POINT_CONNECTION_CLOSE_EXCEPTION, failure);
+    }
   }
 
   private void publish(byte[] payload) throws IOException {
@@ -166,6 +293,7 @@ public class StreamProtocol extends Protocol {
         return;
       }
       closed = true;
+      cancelDeadline();
       previous = session;
       session = null;
       destination = null;
@@ -180,6 +308,7 @@ public class StreamProtocol extends Protocol {
         super.close();
       } finally {
         setConnected(false);
+        ready.completeExceptionally(new IOException("Stream connection closed before establishment"));
       }
     }
   }
