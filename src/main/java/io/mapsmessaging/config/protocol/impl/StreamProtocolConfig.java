@@ -36,6 +36,7 @@ public class StreamProtocolConfig extends StreamProtocolConfigDTO implements Con
   public StreamProtocolConfig(ConfigurationProperties config) {
     ProtocolConfigFactory.unpack(config, this);
     topic = config.getProperty("topic", topic);
+    schemaName = config.getProperty("schemaName", schemaName);
     assemblyType = StreamAssemblyType.valueOf(config.getProperty("assemblyType", assemblyType.name()).toUpperCase(Locale.ROOT));
     maxBufferSize = config.getIntProperty("maxBufferSize", maxBufferSize);
     lengthFieldSize = config.getIntProperty("lengthFieldSize", lengthFieldSize);
@@ -59,13 +60,15 @@ public class StreamProtocolConfig extends StreamProtocolConfigDTO implements Con
     if (!(config instanceof StreamProtocolConfigDTO updated)) {
       return false;
     }
-    boolean changed = !Objects.equals(topic, updated.getTopic()) || assemblyType != updated.getAssemblyType()
+    boolean changed = !Objects.equals(topic, updated.getTopic()) || !Objects.equals(schemaName, updated.getSchemaName())
+        || assemblyType != updated.getAssemblyType()
         || maxBufferSize != updated.getMaxBufferSize() || lengthFieldSize != updated.getLengthFieldSize()
         || endianness != updated.getEndianness() || !Objects.equals(initialRequest, updated.getInitialRequest())
         || !Objects.equals(httpMethod, updated.getHttpMethod()) || !Objects.equals(httpHeaders, updated.getHttpHeaders())
         || !Objects.equals(httpBody, updated.getHttpBody()) || pollInterval != updated.getPollInterval()
         || responseTimeout != updated.getResponseTimeout() || !Objects.equals(webSocketSubprotocol, updated.getWebSocketSubprotocol());
     topic = updated.getTopic();
+    schemaName = updated.getSchemaName();
     assemblyType = updated.getAssemblyType();
     maxBufferSize = updated.getMaxBufferSize();
     lengthFieldSize = updated.getLengthFieldSize();
@@ -85,6 +88,7 @@ public class StreamProtocolConfig extends StreamProtocolConfigDTO implements Con
     ConfigurationProperties properties = new ConfigurationProperties();
     ProtocolConfigFactory.pack(properties, this);
     properties.put("topic", topic);
+    properties.put("schemaName", schemaName);
     properties.put("assemblyType", assemblyType.name());
     properties.put("maxBufferSize", maxBufferSize);
     properties.put("lengthFieldSize", lengthFieldSize);

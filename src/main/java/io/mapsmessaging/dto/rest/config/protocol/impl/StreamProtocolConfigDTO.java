@@ -36,8 +36,11 @@ public class StreamProtocolConfigDTO extends ProtocolConfigDTO {
     super("stream");
   }
 
-  @Schema(description = "Local destination topic", requiredMode = Schema.RequiredMode.REQUIRED, minLength = 1, example = "/stream/gps")
+  @Schema(description = "Local topic, or a TopicNameCompiler template when schemaName is configured", requiredMode = Schema.RequiredMode.REQUIRED, minLength = 1, example = "/stream/gps")
   protected String topic = "";
+
+  @Schema(description = "Optional name or ID of an existing registered schema", defaultValue = "")
+  protected String schemaName = "";
 
   @Schema(description = "Frame assembly. AUTO selects LINE for raw streams, whole datagrams/WebSocket messages, complete HTTP poll responses, and SSE or lines for continuous HTTP.", defaultValue = "AUTO")
   protected StreamAssemblyType assemblyType = StreamAssemblyType.AUTO;

@@ -19,6 +19,7 @@
 
 package io.mapsmessaging.network.protocol.impl.stream;
 
+import com.google.gson.JsonElement;
 import io.mapsmessaging.api.Destination;
 import io.mapsmessaging.api.MessageBuilder;
 import io.mapsmessaging.api.MessageEvent;
@@ -31,6 +32,7 @@ import io.mapsmessaging.dto.rest.config.network.EndPointConfigDTO;
 import io.mapsmessaging.dto.rest.config.protocol.impl.StreamProtocolConfigDTO;
 import io.mapsmessaging.dto.rest.protocol.ProtocolInformationDTO;
 import io.mapsmessaging.engine.destination.MessageOverrides;
+import io.mapsmessaging.engine.schema.SchemaManager;
 import io.mapsmessaging.logging.ServerLogMessages;
 import io.mapsmessaging.network.ProtocolClientConnection;
 import io.mapsmessaging.network.StreamSourceAddress;
@@ -69,6 +71,7 @@ public class StreamProtocol extends Protocol {
   private boolean closingDeadline;
   private volatile Session session;
   private volatile Destination destination;
+  private volatile StreamSchemaMapping schemaMapping;
   private volatile boolean closed;
 
   public StreamProtocol(EndPoint endPoint, StreamProtocolConfigDTO config) throws IOException {
@@ -113,6 +116,7 @@ public class StreamProtocol extends Protocol {
 
   /** Called from the connection establishment state, before any read is registered. */
   public void startStream() throws IOException {
+    StreamSchemaMapping mapping = resolveSchemaMapping();
     SessionContextBuilder builder = new SessionContextBuilder(sessionId, new ProtocolClientConnection(this));
     builder.setUsername("anonymous").setPassword(new char[0]).setSessionExpiry(0).setPersistentSession(false).setReceiveMaximum(1);
     CompletableFuture<Session> pending = SessionManager.getInstance().createAsync(builder.build(), this);
@@ -132,9 +136,12 @@ public class StreamProtocol extends Protocol {
     try {
       created.login();
       created.start();
-      Destination resolved = created.findDestination(config.getTopic(), DestinationType.TOPIC).get(10, TimeUnit.SECONDS);
-      if (resolved == null || resolved.isClosed()) {
-        throw new IOException("Unable to resolve stream destination " + config.getTopic());
+      Destination resolved = null;
+      if (mapping == null || !mapping.isDynamic()) {
+        resolved = created.findDestination(config.getTopic(), DestinationType.TOPIC).get(10, TimeUnit.SECONDS);
+        if (resolved == null || resolved.isClosed()) {
+          throw new IOException("Unable to resolve stream destination " + config.getTopic());
+        }
       }
       synchronized (lifecycleLock) {
         if (closed || endPoint.isClosed()) {
@@ -142,6 +149,7 @@ public class StreamProtocol extends Protocol {
         }
         session = created;
         destination = resolved;
+        schemaMapping = mapping;
         installed = true;
         completedConnection();
         if (wireClient != null) {
@@ -272,8 +280,50 @@ public class StreamProtocol extends Protocol {
     }
   }
 
+  private StreamSchemaMapping resolveSchemaMapping() throws IOException {
+    String name = config.getSchemaName();
+    if (name == null || name.isBlank()) {
+      return null;
+    }
+    StreamSchemaMapping mapping = StreamSchemaMapping.resolve(SchemaManager.getInstance(), name, config.getTopic(), endPoint.getConfig().getName());
+    if (config.getMessageDefaults() != null && config.getMessageDefaults().getSchemaId() != null
+        && !mapping.getSchemaId().equals(config.getMessageDefaults().getSchemaId())) {
+      throw new IOException("Stream schemaName conflicts with messageDefaults.schemaId");
+    }
+    return mapping;
+  }
+
+  private Destination findDynamicDestination(String topic) throws IOException {
+    Session current = session;
+    if (current == null) {
+      throw new IOException("Stream session unavailable");
+    }
+    try {
+      return current.findDestination(topic, DestinationType.TOPIC).get(10, TimeUnit.SECONDS);
+    } catch (InterruptedException failure) {
+      Thread.currentThread().interrupt();
+      throw new IOException("Interrupted resolving stream destination", failure);
+    } catch (ExecutionException | TimeoutException failure) {
+      throw new IOException("Unable to resolve stream destination " + topic, failure);
+    }
+  }
+
   private void publish(byte[] payload) throws IOException {
-    Destination target = destination;
+    StreamSchemaMapping mapping = schemaMapping;
+    String topic = config.getTopic();
+    if (mapping != null) {
+      try {
+        JsonElement json = mapping.decode(payload);
+        if (mapping.isDynamic()) {
+          topic = mapping.topicFor(json);
+        }
+      } catch (IOException | RuntimeException failure) {
+        endPoint.getLogger().log(ServerLogMessages.SCHEMA_MESSAGE_DROP, config.getSchemaName());
+        endPoint.getLogger().log(ServerLogMessages.MESSAGE_TRANSFORMATION_EXCEPTION, failure);
+        return;
+      }
+    }
+    Destination target = mapping != null && mapping.isDynamic() ? findDynamicDestination(topic) : destination;
     if (target == null || target.isClosed()) {
       throw new IOException("Stream destination unavailable");
     }
@@ -281,6 +331,9 @@ public class StreamProtocol extends Protocol {
         .setOpaqueData(payload)
         .setQoS(QualityOfService.AT_MOST_ONCE)
         .setRetain(false);
+    if (mapping != null) {
+      builder.setSchemaId(mapping.getSchemaId());
+    }
     target.storeMessage(MessageOverrides.createMessageBuilder(config.getMessageDefaults(), builder).build());
     receivedMessage();
   }
