@@ -23,6 +23,7 @@ import io.mapsmessaging.config.network.EndPointConnectionServerConfig;
 import io.mapsmessaging.configuration.ConfigurationProperties;
 import io.mapsmessaging.dto.rest.config.BaseConfigDTO;
 import io.mapsmessaging.dto.rest.config.NetworkStreamManagerConfigDTO;
+import io.mapsmessaging.dto.rest.config.network.EndPointConnectionServerConfigDTO;
 import io.mapsmessaging.license.FeatureManager;
 import io.mapsmessaging.network.StreamSourceAddress;
 import io.mapsmessaging.utilities.configuration.ConfigurationManager;
@@ -77,7 +78,7 @@ public class NetworkStreamManagerConfig extends NetworkStreamManagerConfigDTO im
   public ConfigurationProperties toConfigurationProperties() {
     ConfigurationProperties properties = new ConfigurationProperties();
     List<ConfigurationProperties> entries = new ArrayList<>();
-    for (var entry : data) {
+    for (EndPointConnectionServerConfigDTO entry : data) {
       entries.add(((EndPointConnectionServerConfig) entry).toConfigurationProperties());
     }
     properties.put("type", getType());

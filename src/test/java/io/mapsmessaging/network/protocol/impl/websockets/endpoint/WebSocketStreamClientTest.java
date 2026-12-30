@@ -30,11 +30,17 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 
 class WebSocketStreamClientTest {
 
@@ -109,7 +115,7 @@ class WebSocketStreamClientTest {
   void clientMaskingHandlesAllLengthForms() {
     for (int length : new int[]{0, 125, 126, 65535, 65536}) {
       byte[] payload = new byte[length];
-      java.util.Arrays.fill(payload, (byte) 42);
+      Arrays.fill(payload, (byte) 42);
       assertArrayEquals(payload, unmask(WebSocketClientFrame.encode(2, payload), 2));
     }
   }

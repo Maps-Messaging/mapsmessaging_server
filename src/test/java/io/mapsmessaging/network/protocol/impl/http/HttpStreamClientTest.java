@@ -28,10 +28,16 @@ import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class HttpStreamClientTest {
 
@@ -44,7 +50,7 @@ class HttpStreamClientTest {
     assertTrue(request.startsWith("POST /a%2Fb?q=x%20y HTTP/1.1\r\nHost: example.org:8443\r\n"));
     assertTrue(request.contains("Content-Length: 2\r\n"));
     assertTrue(request.contains("Authorization: Bearer test\r\n"));
-    assertArrayEquals(body, java.util.Arrays.copyOfRange(bytes, bytes.length - body.length, bytes.length));
+    assertArrayEquals(body, Arrays.copyOfRange(bytes, bytes.length - body.length, bytes.length));
     assertThrows(IOException.class, () -> HttpRequestEncoder.request(StreamSourceAddress.webUri("https://example.org/"),
         "GET", Map.of("X-Test", "a\r\nInjected: b"), new byte[0]));
     assertThrows(IOException.class, () -> HttpRequestEncoder.request(StreamSourceAddress.webUri("https://example.org/"),

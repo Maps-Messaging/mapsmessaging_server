@@ -33,6 +33,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.times;
 
 class SSLEndPointConnectionFactoryTest {
 
@@ -72,7 +73,7 @@ class SSLEndPointConnectionFactoryTest {
       Assertions.assertSame(expected, SSLEndPointConnectionFactory.createClientContext(config.getSslConfig(), false, logger));
       config.getSslConfig().getTrustStore().setPath("custom-trust.jks");
       Assertions.assertSame(expected, SSLEndPointConnectionFactory.createClientContext(config.getSslConfig(), true, logger));
-      helper.verify(() -> SslHelper.createContext(eq("TLSv1.3"), any(ConfigurationProperties.class), eq(logger)), org.mockito.Mockito.times(2));
+      helper.verify(() -> SslHelper.createContext(eq("TLSv1.3"), any(ConfigurationProperties.class), eq(logger)), times(2));
     }
   }
 
