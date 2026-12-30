@@ -66,10 +66,8 @@ public enum VehicleClass {
       // flying things (fixed wing, quad, heli, etc)
       case 1, 2, 3, 4, 7, 8, 9 -> UAV;
 
-      // antenna tracker → ground
-      case 5 -> UGV;
-
-      case 0 -> UNKNOWN;
+      // An antenna tracker (5) is a ground installation, not a rover.
+      case 0, 5 -> UNKNOWN;
 
       default -> UNKNOWN;
     };
