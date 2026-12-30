@@ -21,6 +21,7 @@ package io.mapsmessaging.network;
 
 import io.mapsmessaging.config.NetworkStreamManagerConfig;
 import io.mapsmessaging.dto.rest.config.network.EndPointConnectionServerConfigDTO;
+import io.mapsmessaging.dto.rest.config.protocol.impl.StreamProtocolConfigDTO;
 import io.mapsmessaging.dto.rest.system.Status;
 import io.mapsmessaging.dto.rest.system.SubSystemStatusDTO;
 import io.mapsmessaging.logging.Logger;
@@ -30,6 +31,7 @@ import io.mapsmessaging.network.io.EndPointConnectionFactory;
 import io.mapsmessaging.network.io.connection.EndPointConnection;
 import io.mapsmessaging.network.io.connection.state.StreamEstablishing;
 import io.mapsmessaging.network.io.connection.state.WaitingForPoll;
+import io.mapsmessaging.network.io.connection.state.WaitingForStart;
 import io.mapsmessaging.network.io.impl.SelectorLoadManager;
 import io.mapsmessaging.network.protocol.Protocol;
 import io.mapsmessaging.network.protocol.ProtocolFactory;
@@ -43,6 +45,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.ServiceLoader;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ThreadLocalRandom;
 
 public class NetworkStreamManager implements Agent, ServiceManager {
 
@@ -79,6 +82,9 @@ public class NetworkStreamManager implements Agent, ServiceManager {
             || source.isPluginConnection() || !source.getLinkConfigs().isEmpty()) {
           throw new IllegalArgumentException("Stream source requires a single stream protocol and no messaging links");
         }
+        if (!(source.getProtocolConfig("stream") instanceof StreamProtocolConfigDTO streamConfig) || streamConfig.getInitialDelay() < -1) {
+          throw new IllegalArgumentException("Invalid stream configuration or initialDelay");
+        }
         EndPointURL url = new EndPointURL(StreamSourceAddress.transportUrl(source.getUrl()));
         EndPointConnectionFactory factory = factories.stream()
             .filter(candidate -> candidate.getName().equals(url.getProtocol()))
@@ -97,7 +103,17 @@ public class NetworkStreamManager implements Agent, ServiceManager {
   @Override
   public synchronized void start() {
     initialise();
-    connections.forEach(EndPointConnection::start);
+    for (EndPointConnection connection : connections) {
+      StreamProtocolConfigDTO streamConfig = (StreamProtocolConfigDTO) connection.getProperties().getProtocolConfig("stream");
+      connection.start(resolveInitialDelay(streamConfig.getInitialDelay()));
+    }
+  }
+
+  static long resolveInitialDelay(long configuredDelay) {
+    if (configuredDelay < -1) {
+      throw new IllegalArgumentException("initialDelay must be -1 or nonnegative");
+    }
+    return configuredDelay == -1 ? ThreadLocalRandom.current().nextLong(10000, 30001) : configuredDelay;
   }
 
   @Override
@@ -145,9 +161,12 @@ public class NetworkStreamManager implements Agent, ServiceManager {
     long established = connections.stream().filter(connection -> connection.isRunning() && !connection.isPaused()
         && connection.getState() != null && ("Established".equals(connection.getState().getName())
         || connection.getState() instanceof WaitingForPoll)).count();
+    long waiting = connections.stream().filter(connection -> connection.isRunning() && !connection.isPaused()
+        && connection.getState() instanceof WaitingForStart).count();
     int total = config.getData().size();
-    status.setStatus(established == total ? Status.OK : established == 0 ? Status.ERROR : Status.WARN);
-    status.setComment(established + " of " + total + " streams established; " + configurationErrors + " configuration errors");
+    status.setStatus(established == total ? Status.OK : established == 0 && (waiting != total || configurationErrors != 0) ? Status.ERROR : Status.WARN);
+    status.setComment(established + " of " + total + " streams established; " + configurationErrors + " configuration errors"
+        + (waiting == 0 ? "" : "; " + waiting + " awaiting initial connection"));
     return status;
   }
 

@@ -32,15 +32,18 @@ class StreamProtocolConfigTest {
     StreamProtocolConfig config = new StreamProtocolConfig(new ConfigurationProperties());
     assertEquals("", config.getSchemaName());
     assertEquals("", config.getEventQuery());
+    assertEquals(-1L, config.getInitialDelay());
 
     ConfigurationProperties properties = new ConfigurationProperties();
     properties.put("schemaName", "vessel-position");
     properties.put("eventQuery", ".vessels");
+    properties.put("initialDelay", 15000L);
     properties.put("topic", "/ais/{mmsi}");
     config = new StreamProtocolConfig(properties);
     StreamProtocolConfig reloaded = new StreamProtocolConfig(config.toConfigurationProperties());
     assertEquals("vessel-position", reloaded.getSchemaName());
     assertEquals(".vessels", reloaded.getEventQuery());
+    assertEquals(15000L, reloaded.getInitialDelay());
     assertEquals("/ais/{mmsi}", reloaded.getTopic());
   }
 
@@ -50,11 +53,14 @@ class StreamProtocolConfigTest {
     StreamProtocolConfigDTO updated = new StreamProtocolConfigDTO();
     updated.setSchemaName("vessel-position");
     updated.setEventQuery(".vessels");
+    updated.setInitialDelay(0);
     assertTrue(config.update(updated));
     assertEquals("vessel-position", config.getSchemaName());
     assertEquals(".vessels", config.getEventQuery());
+    assertEquals(0L, config.getInitialDelay());
     assertTrue(config.update(new StreamProtocolConfigDTO()));
     assertEquals("", config.getSchemaName());
     assertEquals("", config.getEventQuery());
+    assertEquals(-1L, config.getInitialDelay());
   }
 }

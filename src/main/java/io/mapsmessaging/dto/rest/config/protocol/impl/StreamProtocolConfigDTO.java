@@ -72,6 +72,9 @@ public class StreamProtocolConfigDTO extends ProtocolConfigDTO {
   @Schema(description = "Milliseconds between successful HTTP polls; zero selects continuous HTTP streaming", minimum = "0", defaultValue = "0")
   protected long pollInterval = 0;
 
+  @Schema(description = "Delay in milliseconds before the initial connection. -1 chooses a random delay between 10000 and 30000; zero starts immediately.", minimum = "-1", defaultValue = "-1")
+  protected long initialDelay = -1;
+
   @Schema(description = "HTTP response or WebSocket upgrade timeout in milliseconds", minimum = "1", defaultValue = "30000")
   protected long responseTimeout = 30000;
 

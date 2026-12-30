@@ -19,10 +19,20 @@
 
 package io.mapsmessaging.network.io.impl.ssl;
 
+import io.mapsmessaging.config.network.impl.TlsConfig;
+import io.mapsmessaging.configuration.ConfigurationProperties;
+import io.mapsmessaging.logging.Logger;
+import io.mapsmessaging.security.ssl.SslHelper;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLEngine;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
+
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 
 class SSLEndPointConnectionFactoryTest {
 
@@ -37,6 +47,33 @@ class SSLEndPointConnectionFactoryTest {
     Assertions.assertEquals("broker.example", sslEngine.getPeerHost());
     Assertions.assertEquals(8883, sslEngine.getPeerPort());
     Assertions.assertEquals("HTTPS", sslEngine.getSSLParameters().getEndpointIdentificationAlgorithm());
+  }
+
+  @Test
+  void stream_without_explicit_stores_uses_jvm_trust() throws Exception {
+    TlsConfig config = new TlsConfig(new ConfigurationProperties());
+    SSLContext context = SSLEndPointConnectionFactory.createClientContext(config.getSslConfig(), true, mock(Logger.class));
+    SSLEngine engine = SSLEndPointConnectionFactory.createClientEngine(context, "earthquake.usgs.gov", 443,
+        config.getSslConfig().isHostnameVerificationEnabled());
+
+    Assertions.assertEquals("TLSv1.3", context.getProtocol());
+    Assertions.assertTrue(engine.getUseClientMode());
+    Assertions.assertEquals("HTTPS", engine.getSSLParameters().getEndpointIdentificationAlgorithm());
+  }
+
+  @Test
+  void configured_trust_store_and_non_stream_connections_keep_existing_helper() throws Exception {
+    TlsConfig config = new TlsConfig(new ConfigurationProperties());
+    Logger logger = mock(Logger.class);
+    SSLContext expected = SSLContext.getDefault();
+    try (MockedStatic<SslHelper> helper = mockStatic(SslHelper.class)) {
+      helper.when(() -> SslHelper.createContext(eq("TLSv1.3"), any(ConfigurationProperties.class), eq(logger))).thenReturn(expected);
+
+      Assertions.assertSame(expected, SSLEndPointConnectionFactory.createClientContext(config.getSslConfig(), false, logger));
+      config.getSslConfig().getTrustStore().setPath("custom-trust.jks");
+      Assertions.assertSame(expected, SSLEndPointConnectionFactory.createClientContext(config.getSslConfig(), true, logger));
+      helper.verify(() -> SslHelper.createContext(eq("TLSv1.3"), any(ConfigurationProperties.class), eq(logger)), org.mockito.Mockito.times(2));
+    }
   }
 
   @Test

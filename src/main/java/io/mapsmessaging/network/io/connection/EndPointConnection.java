@@ -40,6 +40,7 @@ import io.mapsmessaging.network.io.connection.state.State;
 import io.mapsmessaging.network.io.connection.state.StateMonitor;
 import io.mapsmessaging.network.io.connection.state.StreamEstablishing;
 import io.mapsmessaging.network.io.connection.state.WaitingForPoll;
+import io.mapsmessaging.network.io.connection.state.WaitingForStart;
 import io.mapsmessaging.network.io.impl.SelectorLoadManager;
 import io.mapsmessaging.network.protocol.Protocol;
 import io.mapsmessaging.utilities.stats.StatsFactory;
@@ -271,10 +272,21 @@ public class EndPointConnection extends EndPointServerStatus {
   }
 
   public void start() {
+    start(0);
+  }
+
+  public void start(long initialDelay) {
+    if (initialDelay < 0) {
+      throw new IllegalArgumentException("Initial connection delay must be nonnegative");
+    }
     if (running.compareAndSet(false, true)) {
       paused.set(false);
       stateMonitor.start();
-      scheduleState(new Disconnected(this));
+      if (initialDelay == 0) {
+        scheduleState(new Disconnected(this));
+      } else {
+        scheduleState(new WaitingForStart(this), initialDelay);
+      }
       logger.log(ServerLogMessages.END_POINT_CONNECTION_STARTING);
     }
   }

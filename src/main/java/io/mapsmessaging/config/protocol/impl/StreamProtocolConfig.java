@@ -46,6 +46,7 @@ public class StreamProtocolConfig extends StreamProtocolConfigDTO implements Con
     httpMethod = config.getProperty("httpMethod", httpMethod);
     httpBody = config.getProperty("httpBody", httpBody);
     pollInterval = config.getLongProperty("pollInterval", pollInterval);
+    initialDelay = config.getLongProperty("initialDelay", initialDelay);
     responseTimeout = config.getLongProperty("responseTimeout", responseTimeout);
     webSocketSubprotocol = config.getProperty("webSocketSubprotocol", webSocketSubprotocol);
     Object headers = config.get("httpHeaders");
@@ -66,7 +67,7 @@ public class StreamProtocolConfig extends StreamProtocolConfigDTO implements Con
         || maxBufferSize != updated.getMaxBufferSize() || lengthFieldSize != updated.getLengthFieldSize()
         || endianness != updated.getEndianness() || !Objects.equals(initialRequest, updated.getInitialRequest())
         || !Objects.equals(httpMethod, updated.getHttpMethod()) || !Objects.equals(httpHeaders, updated.getHttpHeaders())
-        || !Objects.equals(httpBody, updated.getHttpBody()) || pollInterval != updated.getPollInterval()
+        || !Objects.equals(httpBody, updated.getHttpBody()) || pollInterval != updated.getPollInterval() || initialDelay != updated.getInitialDelay()
         || responseTimeout != updated.getResponseTimeout() || !Objects.equals(webSocketSubprotocol, updated.getWebSocketSubprotocol());
     topic = updated.getTopic();
     schemaName = updated.getSchemaName();
@@ -80,6 +81,7 @@ public class StreamProtocolConfig extends StreamProtocolConfigDTO implements Con
     httpHeaders = updated.getHttpHeaders() == null ? new LinkedHashMap<>() : new LinkedHashMap<>(updated.getHttpHeaders());
     httpBody = updated.getHttpBody();
     pollInterval = updated.getPollInterval();
+    initialDelay = updated.getInitialDelay();
     responseTimeout = updated.getResponseTimeout();
     webSocketSubprotocol = updated.getWebSocketSubprotocol();
     return ProtocolConfigFactory.update(this, updated) || changed;
@@ -101,6 +103,7 @@ public class StreamProtocolConfig extends StreamProtocolConfigDTO implements Con
     properties.put("httpHeaders", new ConfigurationProperties(new LinkedHashMap<String, Object>(httpHeaders)));
     properties.put("httpBody", httpBody);
     properties.put("pollInterval", pollInterval);
+    properties.put("initialDelay", initialDelay);
     properties.put("responseTimeout", responseTimeout);
     properties.put("webSocketSubprotocol", webSocketSubprotocol);
     return properties;

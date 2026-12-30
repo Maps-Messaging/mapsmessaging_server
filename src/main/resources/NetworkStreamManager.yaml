@@ -14,6 +14,11 @@ NetworkStreamManager:
   #     initialRequest: |
   #       ?WATCH={"enable":true,"nmea":true}
   #
+  # initialDelay defaults to -1 (a fresh random delay of 10-30 seconds
+  # for each stream at startup). Set it to 0 for immediate connection,
+  # or a positive value in milliseconds for a fixed delay.
+  # This does not change pollInterval or reconnect timing.
+  #
   # For a continuously transmitting GPS socket, omit initialRequest.
   # Use the normal endpoint configuration fields for transport settings.
   # Stream protocol loading follows the existing protocol feature gate.
@@ -74,6 +79,9 @@ NetworkStreamManager:
   #     eventQuery: ".vessels"
   #     topic: "/ais/{mmsi}"
   #
-  # Existing TLS configuration and trust-store settings apply to HTTPS/WSS.
+  # HTTPS/WSS/SSL streams without explicit stores or CRL use the JVM's
+  # default trust managers and no client certificate. Existing TLS settings
+  # apply when stores are configured; hostname verification remains enabled
+  # by default.
   # Redirects, content compression, HTTP/2 and WebSocket extensions are not
   # supported by this initial implementation. HTTP requests use Connection: close.
