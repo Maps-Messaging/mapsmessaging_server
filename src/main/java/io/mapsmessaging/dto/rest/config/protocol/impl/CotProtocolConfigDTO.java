@@ -52,6 +52,16 @@ public class CotProtocolConfigDTO extends ProtocolConfigDTO {
   @Schema(description = "Trust store used to validate the TAK server's certificate. Required when takTlsEnabled is true.")
   protected KeyStoreConfigDTO takTrustStore;
 
+  @Schema(description = "Outbound CoT ping interval in milliseconds; zero disables periodic pings", defaultValue = "30000", minimum = "0")
+  protected int pingIntervalMillis = 30_000;
+
+  public void setPingIntervalMillis(int pingIntervalMillis) {
+    if (pingIntervalMillis < 0) {
+      throw new IllegalArgumentException("CoT pingIntervalMillis must not be negative");
+    }
+    this.pingIntervalMillis = pingIntervalMillis;
+  }
+
   @Schema(description = "Outbound CoT gateway identification, enabled by default; set enabled false to opt out")
   protected CotGatewayIdentityDTO gatewayIdentity = new CotGatewayIdentityDTO();
 }

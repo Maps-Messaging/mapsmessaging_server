@@ -20,11 +20,14 @@
 package io.mapsmessaging.network.protocol.impl.cot;
 
 import io.mapsmessaging.BuildInfo;
+import io.mapsmessaging.api.Destination;
 import io.mapsmessaging.api.MessageBuilder;
 import io.mapsmessaging.api.MessageEvent;
 import io.mapsmessaging.api.Session;
 import io.mapsmessaging.api.SessionManager;
 import io.mapsmessaging.api.SubscribedEventManager;
+import io.mapsmessaging.api.features.DestinationType;
+import io.mapsmessaging.api.message.Message;
 import io.mapsmessaging.dto.rest.config.network.EndPointConfigDTO;
 import io.mapsmessaging.dto.rest.config.network.EndPointServerConfigDTO;
 import io.mapsmessaging.dto.rest.config.protocol.impl.CotGatewayIdentityDTO;
@@ -39,7 +42,9 @@ import java.io.ByteArrayOutputStream;
 import java.nio.channels.SelectionKey;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -234,6 +239,99 @@ class CotProtocolOutboundTest {
       assertTrue(xml.contains("<contact callsign=\"MAPS-TAK\"/>"));
       assertTrue(xml.contains("<takv device=\"Gateway\" platform=\"MapsMessaging\" os=\"Java\" version=\"" + BuildInfo.getBuildVersion() + "\"/>"));
     }
+  }
+
+  @Test
+  void outbound_keepalive_sends_ping_and_consumes_pong() throws Exception {
+    try (Fixture fixture = new Fixture(gatewayConfig(), true)) {
+      ByteArrayOutputStream wire = new ByteArrayOutputStream();
+      captureWrites(fixture, wire);
+      fixture.selected(SelectionKey.OP_WRITE);
+      wire.reset();
+
+      assertEquals(30_000L, fixture.protocol.getKeepAliveTaskInterval());
+      fixture.protocol.sendKeepAlive();
+      fixture.protocol.sendKeepAlive();
+      fixture.selected(SelectionKey.OP_WRITE);
+      String ping = wire.toString(StandardCharsets.UTF_8);
+      assertTrue(ping.contains("type=\"t-x-c-t\""));
+      assertTrue(ping.contains("uid=\"MAPS-SYD-GATEWAY\""));
+      assertEquals(ping.indexOf("t-x-c-t"), ping.lastIndexOf("t-x-c-t"));
+      assertNull(fixture.protocol.getLastPongReceived());
+
+      Destination destination = mock(Destination.class);
+      when(fixture.session.findDestination("/tak/cot/inbound", DestinationType.TOPIC)).thenReturn(CompletableFuture.completedFuture(destination));
+      fixture.protocol.processPacket(packet(CotProtocol.controlEvent("MAPS-SYD-GATEWAY-pong", CotControlEvent.PONG, Instant.now())));
+      assertNotNull(fixture.protocol.getLastPongReceived());
+      verify(destination, never()).storeMessage(any(Message.class));
+      wire.reset();
+      fixture.selected(SelectionKey.OP_WRITE);
+      assertEquals(0, wire.size(), "Pong must not cause another response");
+      fixture.protocol.sendKeepAlive();
+      fixture.selected(SelectionKey.OP_WRITE);
+      assertTrue(wire.toString(StandardCharsets.UTF_8).contains("type=\"t-x-c-t\""));
+    }
+  }
+
+  @Test
+  void listener_answers_ping_without_publishing_control_events() throws Exception {
+    try (Fixture fixture = new Fixture()) {
+      ByteArrayOutputStream wire = new ByteArrayOutputStream();
+      captureWrites(fixture, wire);
+      Destination destination = mock(Destination.class);
+      when(fixture.session.findDestination("/tak/cot/inbound", DestinationType.TOPIC)).thenReturn(CompletableFuture.completedFuture(destination));
+      fixture.protocol.sendKeepAlive();
+      fixture.selected(SelectionKey.OP_WRITE);
+      assertEquals(0, wire.size(), "Listener must not initiate periodic pings");
+
+      byte[] ping = CotProtocol.controlEvent("peer&1", CotControlEvent.PING, Instant.now());
+      fixture.protocol.processPacket(packet(Arrays.copyOfRange(ping, 0, 20)));
+      fixture.protocol.processPacket(packet(Arrays.copyOfRange(ping, 20, ping.length)));
+      fixture.selected(SelectionKey.OP_WRITE);
+      String pong = wire.toString(StandardCharsets.UTF_8);
+      assertTrue(pong.contains("type=\"t-x-c-t-r\""));
+      assertTrue(pong.contains("uid=\"peer&amp;1-pong\""));
+      verify(destination, never()).storeMessage(any(Message.class));
+
+      byte[] application = event("contact", "t-x-c-t");
+      fixture.protocol.processPacket(packet(application));
+      ArgumentCaptor<Message> published = ArgumentCaptor.forClass(Message.class);
+      verify(destination).storeMessage(published.capture());
+      assertArrayEquals(application, published.getValue().getOpaqueData());
+    }
+  }
+
+  @Test
+  void disabled_ping_interval_does_not_send_periodic_pings() throws Exception {
+    CotProtocolConfigDTO config = gatewayConfig();
+    config.setPingIntervalMillis(0);
+    try (Fixture fixture = new Fixture(config, true)) {
+      ByteArrayOutputStream wire = new ByteArrayOutputStream();
+      captureWrites(fixture, wire);
+      fixture.selected(SelectionKey.OP_WRITE);
+      wire.reset();
+      assertEquals(0, fixture.protocol.getTimeOut());
+      fixture.protocol.sendKeepAlive();
+      fixture.selected(SelectionKey.OP_WRITE);
+      assertEquals(0, wire.size());
+    }
+  }
+
+  private static Packet packet(byte[] data) {
+    Packet packet = new Packet(data.length, false);
+    packet.put(data);
+    packet.flip();
+    return packet;
+  }
+
+  private static void captureWrites(Fixture fixture, ByteArrayOutputStream wire) throws Exception {
+    when(fixture.endpoint.sendPacket(any())).thenAnswer(invocation -> {
+      Packet packet = invocation.getArgument(0);
+      byte[] written = new byte[packet.available()];
+      packet.get(written);
+      wire.writeBytes(written);
+      return written.length;
+    });
   }
 
   private static CotProtocolConfigDTO gatewayConfig() {

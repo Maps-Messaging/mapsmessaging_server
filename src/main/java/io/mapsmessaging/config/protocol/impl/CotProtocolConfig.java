@@ -36,6 +36,7 @@ public class CotProtocolConfig extends CotProtocolConfigDTO implements Config {
     this.takPort = config.getIntProperty("takPort", takPort);
     this.takTlsEnabled = config.getBooleanProperty("takTlsEnabled", takTlsEnabled);
     this.takTlsContext = config.getProperty("takTlsContext", takTlsContext);
+    setPingIntervalMillis(config.getIntProperty("pingIntervalMillis", pingIntervalMillis));
     Object identity = config.get("gatewayIdentity");
     if (identity != null) {
       if (!(identity instanceof ConfigurationProperties properties)) {
@@ -90,6 +91,10 @@ public class CotProtocolConfig extends CotProtocolConfigDTO implements Config {
         this.gatewayIdentity = readGatewayIdentity(packGatewayIdentity(identity));
         hasChanged = true;
       }
+      if (this.pingIntervalMillis != newConfig.getPingIntervalMillis()) {
+        setPingIntervalMillis(newConfig.getPingIntervalMillis());
+        hasChanged = true;
+      }
       if (!this.takHostname.equals(newConfig.getTakHostname())) {
         this.takHostname = newConfig.getTakHostname();
         hasChanged = true;
@@ -127,6 +132,7 @@ public class CotProtocolConfig extends CotProtocolConfigDTO implements Config {
     properties.put("takPort", this.takPort);
     properties.put("takTlsEnabled", this.takTlsEnabled);
     properties.put("takTlsContext", this.takTlsContext);
+    properties.put("pingIntervalMillis", this.pingIntervalMillis);
     if (this.gatewayIdentity != null) {
       properties.put("gatewayIdentity", packGatewayIdentity(this.gatewayIdentity));
     }

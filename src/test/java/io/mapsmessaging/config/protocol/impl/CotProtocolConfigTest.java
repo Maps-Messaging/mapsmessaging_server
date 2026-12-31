@@ -39,6 +39,7 @@ class CotProtocolConfigTest {
     assertEquals(8088, config.getTakPort());
     assertFalse(config.isTakTlsEnabled());
     assertEquals("TLSv1.2", config.getTakTlsContext());
+    assertEquals(30_000, config.getPingIntervalMillis());
     assertNull(config.getTakKeyStore());
     assertNull(config.getTakTrustStore());
     CotGatewayIdentityDTO identity = config.getGatewayIdentity();
@@ -137,6 +138,22 @@ class CotProtocolConfigTest {
     identity.put("uid", " ");
     properties.put("gatewayIdentity", identity);
     assertThrows(IllegalArgumentException.class, () -> new CotProtocolConfig(properties));
+  }
+
+  @Test
+  void ping_interval_loads_packs_updates_and_rejects_negative_values() {
+    ConfigurationProperties properties = new ConfigurationProperties();
+    properties.put("pingIntervalMillis", 0);
+    CotProtocolConfig disabled = new CotProtocolConfig(properties);
+    assertEquals(0, disabled.getPingIntervalMillis());
+    assertEquals(0, new CotProtocolConfig(disabled.toConfigurationProperties()).getPingIntervalMillis());
+    CotProtocolConfig config = new CotProtocolConfig(new ConfigurationProperties());
+    assertTrue(config.update(disabled));
+    assertEquals(0, config.getPingIntervalMillis());
+    assertFalse(config.update(disabled));
+    properties.put("pingIntervalMillis", -1);
+    assertThrows(IllegalArgumentException.class, () -> new CotProtocolConfig(properties));
+    assertThrows(IllegalArgumentException.class, () -> new CotProtocolConfigDTO().setPingIntervalMillis(-1));
   }
 
   @Test

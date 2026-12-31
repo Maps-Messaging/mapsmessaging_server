@@ -60,6 +60,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Receives CoT XML events and publishes each complete document through the protocol session
@@ -81,13 +82,16 @@ public class CotProtocol extends Protocol {
   private final SelectorTask selectorTask;
   private final CotStreamCodec streamCodec;
   private final String sessionId;
+  private final String controlUid;
+  private final AtomicBoolean pingQueued = new AtomicBoolean();
+  private final AtomicBoolean closed = new AtomicBoolean();
+  private volatile Instant lastPongReceived;
   private volatile String inboundDestinationName = DESTINATION_NAME;
   private String resolvedDestinationName;
   private CompletableFuture<Destination> destinationFuture;
   private CompletableFuture<Void> publicationFuture = CompletableFuture.completedFuture(null);
 
   private Session session;
-  private boolean closed;
 
   public CotProtocol(EndPoint endPoint, Packet initialPacket, CotProtocolConfigDTO config) throws IOException {
     this(endPoint, initialPacket, config, new CotXmlStreamCodec(MAX_BUFFER_SIZE));
@@ -111,6 +115,8 @@ public class CotProtocol extends Protocol {
       identity = new CotGatewayIdentityDTO();
     }
     byte[] identification = outbound && identity.isEnabled() ? streamCodec.encode(gatewayIdentification(identity, Instant.now())) : null;
+    controlUid = identification == null ? sessionId : identity.getUid();
+    keepAlive = outbound ? ((CotProtocolConfigDTO) protocolConfig).getPingIntervalMillis() : 0;
     createSession();
     logger.log(ServerLogMessages.COT_CONNECTION_CREATED, endPoint.getConfig().getUrl());
     if (initialPacket != null && initialPacket.available() > 0) {
@@ -134,6 +140,32 @@ public class CotProtocol extends Protocol {
         escapeAttribute(identity.getUid()), timestamp, timestamp, timestamp.plusSeconds(30), escapeAttribute(identity.getCallsign()),
         escapeAttribute(identity.getDevice()), escapeAttribute(identity.getPlatform()), escapeAttribute(identity.getOs()), escapeAttribute(identity.getVersion()));
     return xml.getBytes(StandardCharsets.UTF_8);
+  }
+
+  static byte[] controlEvent(String uid, String type, Instant now) {
+    Instant timestamp = now.truncatedTo(ChronoUnit.MILLIS);
+    String how = CotControlEvent.PING.equals(type) ? "m-g" : "h-g-i-g-o";
+    String xml = ("<event version=\"2.0\" uid=\"%s\" type=\"%s\" how=\"%s\" time=\"%s\" start=\"%s\" stale=\"%s\">"
+        + "<point lat=\"0\" lon=\"0\" hae=\"0\" ce=\"9999999\" le=\"9999999\"/><detail/></event>").formatted(
+        escapeAttribute(uid), type, how, timestamp, timestamp, timestamp.plusSeconds(10));
+    return xml.getBytes(StandardCharsets.UTF_8);
+  }
+
+  private void sendControlEvent(byte[] xml, Runnable completion) {
+    try {
+      if (!closed.get()) {
+        byte[] encoded = streamCodec.encode(xml);
+        if (!closed.get()) {
+          selectorTask.push(new CotFrame(encoded, completion, this));
+          return;
+        }
+      }
+    } catch (IOException | RuntimeException e) {
+      logger.log(ServerLogMessages.COT_SEND_FAILED, e);
+    }
+    if (completion != null) {
+      completion.run();
+    }
   }
 
   private static String escapeAttribute(String value) {
@@ -182,7 +214,14 @@ public class CotProtocol extends Protocol {
     byte[] chunk = new byte[packet.available()];
     packet.get(chunk);
     for (byte[] document : streamCodec.decode(chunk)) {
-      publish(document);
+      CotControlEvent control = CotControlEvent.inspect(document);
+      if (control == null) {
+        publish(document);
+      } else if (CotControlEvent.PING.equals(control.type())) {
+        sendControlEvent(controlEvent(control.uid() + "-pong", CotControlEvent.PONG, Instant.now()), null);
+      } else {
+        lastPongReceived = Instant.now();
+      }
     }
   }
 
@@ -229,10 +268,9 @@ public class CotProtocol extends Protocol {
   }
 
   private void closeQuietly() {
-    if (closed) {
+    if (!closed.compareAndSet(false, true)) {
       return;
     }
-    closed = true;
     try {
       if (session != null) {
         SessionManager.getInstance().close(session, false);
@@ -305,8 +343,21 @@ public class CotProtocol extends Protocol {
   }
 
   @Override
+  public long getKeepAliveTaskInterval() {
+    return keepAlive == 0 ? super.getKeepAliveTaskInterval() : keepAlive;
+  }
+
+  @Override
   public void sendKeepAlive() {
-    // No keep alive required for this passthrough listener
+    if (keepAlive == 0 || closed.get() || !pingQueued.compareAndSet(false, true)) {
+      return;
+    }
+    sendControlEvent(controlEvent(controlUid, CotControlEvent.PING, Instant.now()), () -> pingQueued.set(false));
+  }
+
+  /** Last pong observed on this connection; null until the peer replies. */
+  public Instant getLastPongReceived() {
+    return lastPongReceived;
   }
 
   @Override
