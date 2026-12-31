@@ -48,6 +48,11 @@ public interface DestinationFactory {
 
   CompletableFuture<DestinationImpl> delete(DestinationImpl destinationImpl);
 
+  /** Explicit retirement of an owned topic, preserving existing subscription definitions. */
+  default CompletableFuture<DestinationImpl> deleteForLifecycle(DestinationImpl destinationImpl) {
+    return CompletableFuture.failedFuture(new UnsupportedOperationException("Lifecycle topic deletion is unavailable"));
+  }
+
   Map<String, DestinationImpl> get(DestinationFilter filter);
 
   void addListener(DestinationManagerListener subscriptionController);

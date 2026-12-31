@@ -161,6 +161,15 @@ public class DestinationManager implements DestinationFactory, Agent {
     return null;
   }
 
+  @Override
+  public CompletableFuture<DestinationImpl> deleteForLifecycle(DestinationImpl destination) {
+    String name = destination.getFullyQualifiedNamespace();
+    if (destination.getResourceType() != DestinationType.TOPIC || name.startsWith("$SYS")) {
+      return CompletableFuture.failedFuture(new IOException("Lifecycle deletion requires an ordinary topic"));
+    }
+    return creatorPipelines[getIndex(name)].delete(destination, true);
+  }
+
   @SneakyThrows
   @Override
   public Map<String, DestinationImpl> get(DestinationFilter filter) {

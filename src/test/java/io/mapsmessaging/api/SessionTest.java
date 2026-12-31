@@ -192,7 +192,7 @@ class SessionTest extends MessageAPITest implements ProtocolMessageListener {
 
     Destination destination = session.findDestination("topic1", DestinationType.TOPIC).get();
     Assertions.assertNotNull(destination);
-    Assertions.assertNotNull(session.deleteDestination(destination));
+    session.deleteDestination(destination).get(30, TimeUnit.SECONDS);
 
     destination = session.findDestination("topic1", DestinationType.TOPIC).get();
     Assertions.assertNotNull(destination);

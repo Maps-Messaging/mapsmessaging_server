@@ -159,8 +159,20 @@ public class DestinationImpl implements BaseDestination {
 
   @Getter
   private final Schema schema;
-  @Getter
   private volatile boolean closed;
+  private volatile boolean deleting;
+
+  public boolean isClosed() {
+    return closed || deleting;
+  }
+
+  void markDeleting() {
+    deleting = true;
+  }
+
+  void cancelDeletionRequest() {
+    deleting = false;
+  }
   //</editor-fold>
 
   //<editor-fold desc="Constructors">
@@ -771,7 +783,7 @@ public class DestinationImpl implements BaseDestination {
   }
 
   private Callable<Response> createStoreMessageTask(Message message, boolean asynchronous) throws IOException {
-    if (closed) {
+    if (isClosed()) {
       throw new IOException("Destination is closed");
     }
     if(message.isBound()){

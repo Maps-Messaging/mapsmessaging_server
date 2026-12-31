@@ -31,9 +31,15 @@ public class ShutdownPhase1Task extends StoreMessageTask {
   private final DestinationImpl destination;
   private final Logger logger;
   private final DestinationUpdateManager listener;
+  private final boolean preserveSubscriptions;
 
   public ShutdownPhase1Task(DestinationImpl destination, DestinationUpdateManager listeners, Logger logger) {
+    this(destination, listeners, logger, false);
+  }
+
+  public ShutdownPhase1Task(DestinationImpl destination, DestinationUpdateManager listeners, Logger logger, boolean preserveSubscriptions) {
     super();
+    this.preserveSubscriptions = preserveSubscriptions;
     this.destination = destination;
     this.logger = logger;
     this.listener = listeners;
@@ -42,7 +48,7 @@ public class ShutdownPhase1Task extends StoreMessageTask {
   @Override
   public Response taskCall() throws IOException {
     // The manager invokes this coordinator outside both destination schedulers.
-    return new DeleteDestinationTask(destination, listener, logger).taskCall();
+    return new DeleteDestinationTask(destination, listener, logger, preserveSubscriptions).taskCall();
   }
 
 }

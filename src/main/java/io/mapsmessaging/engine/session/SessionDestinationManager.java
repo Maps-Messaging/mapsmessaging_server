@@ -149,6 +149,11 @@ public class SessionDestinationManager implements DestinationFactory {
   }
 
   @Override
+  public CompletableFuture<DestinationImpl> deleteForLifecycle(DestinationImpl destinationImpl) {
+    return manager.deleteForLifecycle(destinationImpl);
+  }
+
+  @Override
   /**
    * Retrieves a map of DestinationImpl objects based on the provided DestinationFilter.
    *

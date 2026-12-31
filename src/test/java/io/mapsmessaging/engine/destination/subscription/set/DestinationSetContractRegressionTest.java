@@ -127,6 +127,8 @@ class DestinationSetContractRegressionTest {
     assertEquals(1, set.size());
     assertTrue(set.contains(replacement));
     assertFalse(set.contains(original));
+    assertFalse(set.remove(original));
+    assertTrue(set.contains(replacement));
     assertFalse(set.add(replacement));
   }
 

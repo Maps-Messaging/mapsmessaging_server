@@ -12,6 +12,7 @@ import io.mapsmessaging.engine.tasks.Response;
 import org.junit.jupiter.api.Test;
 
 import java.util.Map;
+import java.util.HashMap;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
@@ -131,6 +132,32 @@ class SubscriptionModeManagerBranchCoverageTest {
         assertTrue(manager.getDetails().isEmpty());
       }
     }
+  }
+
+  @Test
+  void lifecycleDeletionPreservesExactSubscriptionWhileAdministrativeDeletionRemovesIt() {
+    TestManager manager = new TestManager();
+    String topic = "/transient/asset";
+    DestinationImpl original = mock(DestinationImpl.class);
+    DestinationImpl replacement = mock(DestinationImpl.class);
+    when(original.getFullyQualifiedNamespace()).thenReturn(topic);
+    when(replacement.getFullyQualifiedNamespace()).thenReturn(topic);
+    SubscriptionContext context = new SubscriptionContext(topic);
+    DestinationSet set = new DestinationSet(context, Map.of(topic, original));
+    Map<String, DestinationSet> subscriptions = new HashMap<>();
+    subscriptions.put(context.getKey(), set);
+    manager.add(mock(Subscription.class), original);
+
+    manager.deleted(original, subscriptions, true);
+    assertSame(set, subscriptions.get(context.getKey()));
+    assertTrue(set.isEmpty());
+    assertNull(manager.get(original));
+
+    assertTrue(set.add(replacement));
+    manager.add(mock(Subscription.class), replacement);
+    manager.deleted(replacement, subscriptions);
+    assertTrue(subscriptions.isEmpty());
+    assertNull(manager.get(replacement));
   }
 
   @Test

@@ -33,9 +33,15 @@ public class DeleteDestinationTask extends StoreMessageTask {
   private final DestinationImpl destination;
   private final Logger logger;
   private final DestinationUpdateManager listeners;
+  private final boolean preserveSubscriptions;
 
   public DeleteDestinationTask(DestinationImpl destination, DestinationUpdateManager listeners, Logger logger) {
+    this(destination, listeners, logger, false);
+  }
+
+  public DeleteDestinationTask(DestinationImpl destination, DestinationUpdateManager listeners, Logger logger, boolean preserveSubscriptions) {
     super();
+    this.preserveSubscriptions = preserveSubscriptions;
     this.destination = destination;
     this.logger = logger;
     this.listeners = listeners;
@@ -44,7 +50,7 @@ public class DeleteDestinationTask extends StoreMessageTask {
   @Override
   public Response taskCall() throws IOException {
     destination.delete();
-    listeners.deleted(destination);
+    listeners.deleted(destination, preserveSubscriptions);
     logger.log(ServerLogMessages.DESTINATION_MANAGER_DELETED_TOPIC, destination.getFullyQualifiedNamespace());
     return new BooleanResponse(true);
   }

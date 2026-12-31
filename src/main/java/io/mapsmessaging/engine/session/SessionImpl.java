@@ -430,6 +430,14 @@ public class SessionImpl {
    * @return a CompletableFuture that completes when the destination is successfully deleted
    */
   public CompletableFuture<DestinationImpl> deleteDestination(DestinationImpl destinationImpl) {
+    return deleteDestination(destinationImpl, false);
+  }
+
+  public CompletableFuture<DestinationImpl> deleteForLifecycle(DestinationImpl destinationImpl) {
+    return deleteDestination(destinationImpl, true);
+  }
+
+  private CompletableFuture<DestinationImpl> deleteDestination(DestinationImpl destinationImpl, boolean preserveSubscriptions) {
     ProtectedResource protectedResource = new ProtectedResource(destinationImpl.getResourceType().getName(), destinationImpl.getFullyQualifiedNamespace(), null);
     if (!AuthManager.getInstance().canAccess(securityContext.getIdentity(), ServerPermissions.DELETE, protectedResource)) {
       CompletableFuture<DestinationImpl> future = new CompletableFuture<>();
@@ -437,7 +445,7 @@ public class SessionImpl {
       return future;
     }
 
-    return destinationManager.delete(destinationImpl);
+    return preserveSubscriptions ? destinationManager.deleteForLifecycle(destinationImpl) : destinationManager.delete(destinationImpl);
   }
 
   public List<DestinationInfo> getAllDestinations() {

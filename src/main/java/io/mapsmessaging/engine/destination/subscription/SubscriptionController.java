@@ -350,12 +350,17 @@ public class SubscriptionController implements DestinationManagerListener {
    */
   @Override
   public void deleted(DestinationImpl destinationImpl) {
+    deleted(destinationImpl, false);
+  }
+
+  @Override
+  public void deleted(DestinationImpl destinationImpl, boolean preserveSubscriptions) {
     SessionImpl owner = destinationCacheOwner.get();
     if (owner != null) {
       owner.destinationDeleted(destinationImpl);
     }
     for(SubscriptionModeManager managers: subscriptionModeManager.values()){
-      managers.deleted(destinationImpl, subscriptions);
+      managers.deleted(destinationImpl, subscriptions, preserveSubscriptions);
     }
   }
 

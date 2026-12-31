@@ -97,9 +97,13 @@ public class DestinationManagerPipeline {
   }
 
   public CompletableFuture<DestinationImpl> delete(@NonNull @NotNull DestinationImpl destination) {
+    return delete(destination, false);
+  }
+
+  CompletableFuture<DestinationImpl> delete(DestinationImpl destination, boolean preserveSubscriptions) {
     CompletableFuture<DestinationImpl> future = new CompletableFuture<>();
     try {
-      taskScheduler.submit(() -> beginDelete(destination, future));
+      taskScheduler.submit(() -> beginDelete(destination, preserveSubscriptions, future));
     } catch (RuntimeException failure) {
       future.completeExceptionally(failure);
     }
@@ -266,7 +270,7 @@ public class DestinationManagerPipeline {
         || name.charAt(namespace.length()) == '/';
   }
 
-  private void beginDelete(DestinationImpl destination, CompletableFuture<DestinationImpl> future) {
+  private void beginDelete(DestinationImpl destination, boolean preserveSubscriptions, CompletableFuture<DestinationImpl> future) {
     String namespace = destination.getFullyQualifiedNamespace();
     PendingDeletion existing = pendingDeletions.get(namespace);
     if (existing != null && existing.destination() == destination) {
@@ -277,7 +281,8 @@ public class DestinationManagerPipeline {
       future.completeAsync(() -> null);
       return;
     }
-    PendingDeletion pending = new PendingDeletion(destination, new CompletableFuture<>());
+    PendingDeletion pending = new PendingDeletion(destination, preserveSubscriptions, new CompletableFuture<>());
+    destination.markDeleting();
     destinationList.remove(namespace);
     pendingDeletions.put(namespace, pending);
     pending.completion().whenCompleteAsync((value, failure) -> complete(future, value, failure));
@@ -286,6 +291,7 @@ public class DestinationManagerPipeline {
       Thread.startVirtualThread(() -> finishDelete(namespace, pending));
     } catch (RuntimeException failure) {
       pendingDeletions.remove(namespace, pending);
+      destination.cancelDeletionRequest();
       destinationList.put(namespace, destination);
       CompletableFuture.runAsync(() -> pending.completion().completeExceptionally(failure));
     }
@@ -293,7 +299,7 @@ public class DestinationManagerPipeline {
 
   private void finishDelete(String namespace, PendingDeletion pending) {
     try {
-      new ShutdownPhase1Task(pending.destination(), destinationManagerListeners, logger).call();
+      new ShutdownPhase1Task(pending.destination(), destinationManagerListeners, logger, pending.preserveSubscriptions()).call();
       taskScheduler.submit(() -> pendingDeletions.remove(namespace, pending)).get();
       logger.log(AuditEvent.DESTINATION_DELETED, namespace);
       pending.completion().complete(pending.destination());
@@ -312,7 +318,7 @@ public class DestinationManagerPipeline {
     pending.completion().completeExceptionally(failure);
   }
 
-  private record PendingDeletion(DestinationImpl destination, CompletableFuture<DestinationImpl> completion) {}
+  private record PendingDeletion(DestinationImpl destination, boolean preserveSubscriptions, CompletableFuture<DestinationImpl> completion) {}
 
   private void startInternal() {
     for (DestinationImpl destinationImpl : destinationList.values()) {

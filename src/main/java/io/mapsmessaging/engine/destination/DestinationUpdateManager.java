@@ -42,8 +42,28 @@ public class DestinationUpdateManager {
   }
 
   public void deleted(DestinationImpl destination) {
+    deleted(destination, false);
+  }
+
+  public void deleted(DestinationImpl destination, boolean preserveSubscriptions) {
+    RuntimeException failure = null;
     for (DestinationManagerListener listener : destinationManagerListeners) {
-      listener.deleted(destination);
+      try {
+        if (preserveSubscriptions) {
+          listener.deleted(destination, true);
+        } else {
+          listener.deleted(destination);
+        }
+      } catch (RuntimeException exception) {
+        if (failure == null) {
+          failure = new IllegalStateException("Destination deletion notification failed", exception);
+        } else {
+          failure.addSuppressed(exception);
+        }
+      }
+    }
+    if (failure != null) {
+      throw failure;
     }
   }
 

@@ -24,4 +24,8 @@ public interface DestinationManagerListener {
   void created(DestinationImpl destination);
 
   void deleted(DestinationImpl destination);
+
+  default void deleted(DestinationImpl destination, boolean preserveSubscriptions) {
+    deleted(destination);
+  }
 }

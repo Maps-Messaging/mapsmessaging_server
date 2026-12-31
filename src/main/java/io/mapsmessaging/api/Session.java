@@ -211,7 +211,18 @@ public class Session {
   }
 
   public CompletableFuture<Void> deleteDestinationImpl(DestinationImpl destination) {
-    CompletableFuture<DestinationImpl> future = sessionImpl.deleteDestination(destination);
+    return finishDestinationDeletion(sessionImpl.deleteDestination(destination));
+  }
+
+  /**
+   * Retire an explicitly owned topic while preserving subscription definitions for recreation.
+   * This is destructive for the old topic\u0027s stored state; the caller must establish ownership and eligibility.
+   */
+  public CompletableFuture<Void> deleteForLifecycle(Destination destination) {
+    return finishDestinationDeletion(sessionImpl.deleteForLifecycle(destination.destinationImpl));
+  }
+
+  private CompletableFuture<Void> finishDestinationDeletion(CompletableFuture<DestinationImpl> future) {
     if (future == null) {
       return CompletableFuture.failedFuture(new IOException("Destination cannot be deleted"));
     }

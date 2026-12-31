@@ -239,6 +239,10 @@ public abstract class SubscriptionModeManager {
   }
 
   public void deleted(DestinationImpl destinationImpl, Map<String, DestinationSet> subscriptions) {
+    deleted(destinationImpl, subscriptions, false);
+  }
+
+  public void deleted(DestinationImpl destinationImpl, Map<String, DestinationSet> subscriptions, boolean preserveSubscriptions) {
     if (containsDestination(destinationImpl)) {
       //
       // Create a list of destination sets that have this destination in its mapping
@@ -253,7 +257,7 @@ public abstract class SubscriptionModeManager {
       //
       if (!interested.isEmpty()) {
         for (DestinationSet destinationSet : interested) {
-          clearStructure(destinationImpl, destinationSet, subscriptions);
+          clearStructure(destinationImpl, destinationSet, subscriptions, preserveSubscriptions);
         }
       }
       synchronized (subscriptionLock) {
@@ -428,8 +432,9 @@ public abstract class SubscriptionModeManager {
     }
   }
 
-  private void clearStructure(DestinationImpl destinationImpl, DestinationSet destinationSet, Map<String, DestinationSet> subscriptions) {
+  private void clearStructure(DestinationImpl destinationImpl, DestinationSet destinationSet, Map<String, DestinationSet> subscriptions, boolean preserveSubscriptions) {
     if (destinationSet.remove(destinationImpl)
+        && !preserveSubscriptions
         && destinationSet.isEmpty()
         && !destinationSet.getContext().containsWildcard()) {
       subscriptions.remove(destinationSet.getContext().getKey());
