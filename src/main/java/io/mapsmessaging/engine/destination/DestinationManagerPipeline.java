@@ -299,12 +299,17 @@ public class DestinationManagerPipeline {
       pending.completion().complete(pending.destination());
     } catch (InterruptedException interrupted) {
       Thread.currentThread().interrupt();
-      pending.completion().completeExceptionally(interrupted);
+      failDeletion(namespace, pending, interrupted);
     } catch (ExecutionException failure) {
-      pending.completion().completeExceptionally(failure.getCause());
-    } catch (Exception failure) {
-      pending.completion().completeExceptionally(failure);
+      failDeletion(namespace, pending, failure.getCause());
+    } catch (Exception | Error failure) {
+      failDeletion(namespace, pending, failure);
     }
+  }
+
+  private void failDeletion(String namespace, PendingDeletion pending, Throwable failure) {
+    logger.log(ServerLogMessages.DESTINATION_MANAGER_DELETE_FAILED, failure, namespace);
+    pending.completion().completeExceptionally(failure);
   }
 
   private record PendingDeletion(DestinationImpl destination, CompletableFuture<DestinationImpl> completion) {}

@@ -62,6 +62,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * This class simply manages the subscription to destination mapping. It also manages the wildcard subscriptions, the overlap between wildcard subscriptions and simple
@@ -96,6 +97,7 @@ public class SubscriptionController implements DestinationManagerListener {
   // Session represents the remote client
   //
   private SessionImpl sessionImpl;
+  private final AtomicReference<SessionImpl> destinationCacheOwner = new AtomicReference<>();
   private CompletableFuture<Void> hibernationCompletion;
   @Getter
   private final InboundTransactionState inboundTransactionState = new InboundTransactionState();
@@ -348,9 +350,22 @@ public class SubscriptionController implements DestinationManagerListener {
    */
   @Override
   public void deleted(DestinationImpl destinationImpl) {
+    SessionImpl owner = destinationCacheOwner.get();
+    if (owner != null) {
+      owner.destinationDeleted(destinationImpl);
+    }
     for(SubscriptionModeManager managers: subscriptionModeManager.values()){
       managers.deleted(destinationImpl, subscriptions);
     }
+  }
+
+  /** The existing destination listener also invalidates the active API session's cached handles. */
+  public void attachDestinationCacheOwner(SessionImpl owner) {
+    destinationCacheOwner.set(owner);
+  }
+
+  public void detachDestinationCacheOwner(SessionImpl owner) {
+    destinationCacheOwner.compareAndSet(owner, null);
   }
 
   public synchronized void hibernateAll() {

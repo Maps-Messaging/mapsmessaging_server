@@ -116,7 +116,7 @@ public class DestinationSet implements Set<DestinationImpl> {
   }
 
   @Override
-  public boolean add(DestinationImpl destination) {
+  public synchronized boolean add(DestinationImpl destination) {
     if (matches(context, destination.getFullyQualifiedNamespace())) {
       return matching.put(destination.getFullyQualifiedNamespace(), destination) != destination;
     }
@@ -124,11 +124,12 @@ public class DestinationSet implements Set<DestinationImpl> {
   }
 
   @Override
-  public boolean remove(Object o) {
+  public synchronized boolean remove(Object o) {
     if (o instanceof String) {
       return matching.remove(o) != null;
     } else if (o instanceof DestinationImpl destination) {
-      return matching.remove(destination.getFullyQualifiedNamespace()) != null;
+      String name = destination.getFullyQualifiedNamespace();
+      return matching.get(name) == destination && matching.remove(name) != null;
     }
     return false;
   }

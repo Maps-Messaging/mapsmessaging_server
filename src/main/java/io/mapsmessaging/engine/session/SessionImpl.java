@@ -108,9 +108,23 @@ public class SessionImpl {
    *
    * @param messageCallback the message callback to be set
    */
-  @Setter
   @Getter
-  private MessageCallback messageCallback;
+  private volatile MessageCallback messageCallback;
+
+  public synchronized void setMessageCallback(MessageCallback callback) {
+    messageCallback = callback;
+    if (!isClosed) {
+      subscriptionManager.attachDestinationCacheOwner(this);
+    }
+  }
+
+  public void destinationDeleted(DestinationImpl destination) {
+    namespaceMapping.removeByMapped(destination.getFullyQualifiedNamespace());
+    MessageCallback callback = messageCallback;
+    if (callback != null) {
+      callback.destinationDeleted(destination);
+    }
+  }
   @Getter
   private long expiry;
   /**
@@ -259,6 +273,7 @@ public class SessionImpl {
       scheduledFuture.cancel(false);
     }
     closureTaskManager.close();
+    subscriptionManager.detachDestinationCacheOwner(this);
     namespaceMapping.clear();
   }
 
@@ -422,7 +437,6 @@ public class SessionImpl {
       return future;
     }
 
-    namespaceMapping.removeByMapped(destinationImpl.getFullyQualifiedNamespace());
     return destinationManager.delete(destinationImpl);
   }
 
@@ -547,7 +561,7 @@ public class SessionImpl {
    */
   public String absoluteToNormalised(Destination destination) {
     String fqn = destination.getFullyQualifiedNamespace();
-    String lookup = namespaceMapping.getOriginal(fqn);
+    String lookup = destination.isClosed() ? destinationManager.calculateOriginalNamespace(fqn) : namespaceMapping.getOriginal(fqn);
     if (lookup == null) {
       return fqn;
     } else {

@@ -61,21 +61,21 @@ public class NamespaceMap {
     mappedToOriginal = new LinkedHashMap<>();
   }
 
-  public void clear() {
+  public synchronized void clear() {
     originalToMapped.clear();
     mappedToOriginal.clear();
   }
 
-  public void addMapped(String original, String mapped) {
+  public synchronized void addMapped(String original, String mapped) {
     originalToMapped.put(original, mapped);
     mappedToOriginal.put(mapped, original);
   }
 
-  public String getMapped(String original) {
+  public synchronized String getMapped(String original) {
     return originalToMapped.get(original);
   }
 
-  public String getOriginal(String mapped) {
+  public synchronized String getOriginal(String mapped) {
     String located = mappedToOriginal.get(mapped);
     if (located == null) {
       located = destinationManager.calculateOriginalNamespace(mapped);
@@ -84,7 +84,7 @@ public class NamespaceMap {
     return located;
   }
 
-  public void removeByMapped(String fullyQualifiedNamespace) {
+  public synchronized void removeByMapped(String fullyQualifiedNamespace) {
     String found = mappedToOriginal.remove(fullyQualifiedNamespace);
     if (found != null) {
       originalToMapped.remove(found);

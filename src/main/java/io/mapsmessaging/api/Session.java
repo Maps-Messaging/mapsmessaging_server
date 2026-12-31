@@ -59,8 +59,8 @@ public class Session {
     this.sessionImpl = session;
     this.listener = listener;
     clientTransactions = new LinkedHashMap<>();
-    session.setMessageCallback(new MessageCallbackImpl());
     destinations = new ConcurrentHashMap<>();
+    session.setMessageCallback(new MessageCallbackImpl());
   }
 
   /** Returns this session's existing alias registry, creating it only once. */
@@ -99,8 +99,12 @@ public class Session {
   }
 
   void close() throws IOException {
-    for (Transaction transaction : clientTransactions.values()) {
-      transaction.close();
+    try {
+      for (Transaction transaction : clientTransactions.values()) {
+        transaction.close();
+      }
+    } finally {
+      destinations.clear();
     }
   }
 
@@ -130,9 +134,9 @@ public class Session {
       destinationName = SCHEMA + destinationName.substring(SCHEMA.length());
     }
     Destination result = destinations.get(destinationName);
-    if(result != null && result.isClosed()){
+    if (result != null && result.isClosed()) {
+      destinations.remove(destinationName, result);
       result = null;
-      destinations.remove(destinationName);
     }
     if (result == null) {
       String tmp = destinationName;
@@ -146,9 +150,17 @@ public class Session {
       Callable<Destination> lookupTask = () -> {
         CompletableFuture<DestinationImpl> destinationCompletableFuture = sessionImpl.findDestination(name, type, authorisationCheck);
         DestinationImpl destination = destinationCompletableFuture.get();
+        if (destination != null && destination.isClosed()) {
+          throw new IOException("Destination closed during lookup");
+        }
         Destination end = buildDestination(destination, meta);
         if (end != null) {
-          destinations.put(end.getFullyQualifiedNamespace(), end);
+          destinations.compute(end.getFullyQualifiedNamespace(), (namespace, cached) ->
+              end.isClosed() || sessionImpl.isClosed() ? cached : end);
+          if (end.isClosed() || sessionImpl.isClosed()) {
+            destinations.remove(end.getFullyQualifiedNamespace(), end);
+            throw new IOException("Destination or session closed during lookup");
+          }
         }
         future.complete(end);
         return end;
@@ -199,16 +211,20 @@ public class Session {
   }
 
   public CompletableFuture<Void> deleteDestinationImpl(DestinationImpl destination) {
-    CompletableFuture<Void> result = new CompletableFuture<>();
     CompletableFuture<DestinationImpl> future = sessionImpl.deleteDestination(destination);
-    future.thenApply(deleted -> {
+    if (future == null) {
+      return CompletableFuture.failedFuture(new IOException("Destination cannot be deleted"));
+    }
+    return future.thenAccept(deleted -> {
       if (deleted != null) {
-        destinations.remove(deleted.getFullyQualifiedNamespace());
+        invalidateDestination(deleted);
       }
-      result.complete(null);
-      return deleted;
     });
-    return result;
+  }
+
+  private void invalidateDestination(DestinationImpl destination) {
+    destinations.computeIfPresent(destination.getFullyQualifiedNamespace(), (namespace, cached) ->
+        cached.destinationImpl == destination ? null : cached);
   }
 
   //</editor-fold>
@@ -319,13 +335,23 @@ public class Session {
   private final class MessageCallbackImpl implements MessageCallback {
 
     @Override
+    public void destinationDeleted(DestinationImpl destination) {
+      invalidateDestination(destination);
+    }
+
+    @Override
     public void sendMessage(@NonNull @NotNull DestinationImpl destinationImpl, @NonNull @NotNull SubscribedEventManager subscription, @NonNull @NotNull Message message,
         @NonNull @NotNull Runnable completionTask) {
-      Destination destination = destinations.get(destinationImpl.getFullyQualifiedNamespace());
-      if (destination == null) {
-        destination = new Destination(destinationImpl, sessionImpl.getSecurityContext());
-        destinations.put(destination.getFullyQualifiedNamespace(), destination);
-      }
+      Destination cached = destinations.compute(destinationImpl.getFullyQualifiedNamespace(), (namespace, current) -> {
+        if (destinationImpl.isClosed() || sessionImpl.isClosed()) {
+          return current;
+        }
+        return current != null && current.destinationImpl == destinationImpl
+            ? current : new Destination(destinationImpl, sessionImpl.getSecurityContext());
+      });
+      // A late delivery can finish using its own instance but cannot cache it over a replacement.
+      Destination destination = cached != null && cached.destinationImpl == destinationImpl
+          ? cached : new Destination(destinationImpl, sessionImpl.getSecurityContext());
       String normalisedName = sessionImpl.absoluteToNormalised(destination);
       if (subscription.getContext().getDestinationMode().equals(DestinationMode.SCHEMA)) {
         normalisedName = subscription.getContext().getDestinationMode().getNamespace() + normalisedName;
