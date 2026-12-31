@@ -62,9 +62,6 @@ final class McpRequestHandler {
     if (!(McpManager.REST_PATH + "/" + name).equals(path) || request.getQueryString() != null) {
       return response(404).build();
     }
-    if (!isLocal(request)) {
-      return response(403).build();
-    }
     if (!"POST".equals(request.getMethod())) {
       return response(405).header("Allow", "POST").build();
     }
@@ -122,25 +119,6 @@ final class McpRequestHandler {
       }
     }
     return response(200).type("application/json; charset=utf-8").entity(new McpResponseBody(bytes)).build();
-  }
-
-  private static boolean isLocal(HttpServletRequest request) {
-    // Both ends must be IPv4 loopback even when the Maps REST listener binds to all interfaces.
-    if (!"127.0.0.1".equals(request.getRemoteAddr()) || !"127.0.0.1".equals(request.getLocalAddr())) {
-      return false;
-    }
-    for (String name : List.of("Origin", "Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto", "X-Real-IP")) {
-      if (request.getHeader(name) != null) {
-        return false;
-      }
-    }
-    String host = single(request, "Host");
-    String localPort = ":" + request.getLocalPort();
-    if (("127.0.0.1" + localPort).equals(host) || ("localhost" + localPort).equalsIgnoreCase(host)) {
-      return true;
-    }
-    int defaultPort = request.isSecure() ? 443 : 80;
-    return request.getLocalPort() == defaultPort && ("127.0.0.1".equals(host) || "localhost".equalsIgnoreCase(host));
   }
 
   private synchronized boolean allowRequest() {

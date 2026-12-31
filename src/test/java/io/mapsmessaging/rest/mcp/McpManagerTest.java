@@ -96,6 +96,21 @@ class McpManagerTest {
   }
 
   @Test
+  void nonLoopbackPeerAndInterfaceAreAccepted() throws IOException {
+    try (McpRegistration registration = manager.register("alpha", new McpProviderConfig(), provider("alpha", List.of()))) {
+      HttpServletRequest ipv4 = request(McpManager.REST_PATH + "/alpha", INITIALIZE);
+      when(ipv4.getRemoteAddr()).thenReturn("192.0.2.10");
+      when(ipv4.getLocalAddr()).thenReturn("192.0.2.20");
+      assertEquals("alpha", result(manager.handle("alpha", ipv4)).getAsJsonObject("serverInfo").get("name").getAsString());
+
+      HttpServletRequest ipv6 = request(McpManager.REST_PATH + "/alpha", INITIALIZE);
+      when(ipv6.getRemoteAddr()).thenReturn("2001:db8::10");
+      when(ipv6.getLocalAddr()).thenReturn("2001:db8::20");
+      assertEquals("alpha", result(manager.handle("alpha", ipv6)).getAsJsonObject("serverInfo").get("name").getAsString());
+    }
+  }
+
+  @Test
   void requestLimitsAreIndependentAndProviderNameIsRequired() throws IOException {
     AtomicLong clock = new AtomicLong();
     McpProviderConfig limited = new McpProviderConfig(128, 1024, 256, 1, 1);

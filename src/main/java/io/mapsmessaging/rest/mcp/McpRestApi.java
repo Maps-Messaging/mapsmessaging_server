@@ -42,7 +42,7 @@ import static io.mapsmessaging.rest.api.Constants.URI_PATH;
 public final class McpRestApi {
 
   @POST
-  @Operation(summary = "Process a named MCP provider request", description = "Local-only, standard Maps REST authentication, stateless Streamable HTTP.")
+  @Operation(summary = "Process a named MCP provider request", description = "Standard Maps REST authentication, stateless Streamable HTTP.")
   public Response postProvider(@PathParam("provider") String provider, @Context HttpServletRequest request) throws IOException {
     return McpManager.getInstance().handle(provider, request);
   }
