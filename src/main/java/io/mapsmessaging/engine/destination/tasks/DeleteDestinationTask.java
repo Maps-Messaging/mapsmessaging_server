@@ -42,13 +42,8 @@ public class DeleteDestinationTask extends StoreMessageTask {
   }
 
   @Override
-  public Response taskCall() {
-    destination.stopSubscriptions();
-    try {
-      destination.delete();
-    } catch (IOException e) {
-      logger.log(ServerLogMessages.DESTINATION_MANAGER_DELETED_TOPIC, destination.getFullyQualifiedNamespace(), e);
-    }
+  public Response taskCall() throws IOException {
+    destination.delete();
     listeners.deleted(destination);
     logger.log(ServerLogMessages.DESTINATION_MANAGER_DELETED_TOPIC, destination.getFullyQualifiedNamespace());
     return new BooleanResponse(true);

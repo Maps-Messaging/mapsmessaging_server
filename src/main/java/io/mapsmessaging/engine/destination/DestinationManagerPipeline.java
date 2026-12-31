@@ -30,8 +30,6 @@ import io.mapsmessaging.engine.destination.subscription.SubscriptionContext;
 import io.mapsmessaging.engine.destination.subscription.builders.CommonSubscriptionBuilder;
 import io.mapsmessaging.engine.destination.subscription.builders.QueueSubscriptionBuilder;
 import io.mapsmessaging.engine.destination.tasks.ShutdownPhase1Task;
-import io.mapsmessaging.engine.destination.tasks.StoreMessageTask;
-import io.mapsmessaging.engine.tasks.Response;
 import io.mapsmessaging.logging.Logger;
 import io.mapsmessaging.logging.LoggerFactory;
 import io.mapsmessaging.logging.ServerLogMessages;
@@ -45,14 +43,14 @@ import java.util.*;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Future;
-import java.util.concurrent.locks.LockSupport;
-
-import static io.mapsmessaging.engine.destination.DestinationImpl.TASK_QUEUE_PRIORITY_SIZE;
+import java.util.concurrent.ExecutionException;
+import java.util.function.Supplier;
 
 public class DestinationManagerPipeline {
 
   private final Map<String, DestinationImpl> destinationList;
+  // Accessed only by the stripe. A failed teardown retains its reservation rather than exposing a partially deleted topic.
+  private final Map<String, PendingDeletion> pendingDeletions = new HashMap<>();
   private final Logger logger = LoggerFactory.getLogger(DestinationManagerPipeline.class);
   private final DestinationConfigDTO rootPath;
   private final Map<String, DestinationConfigDTO> properties;
@@ -76,40 +74,69 @@ public class DestinationManagerPipeline {
     CompletableFuture<DestinationImpl> future = new CompletableFuture<>();
     Callable<DestinationImpl> task = () -> {
       try {
+        if (deferLookup(name, future, () -> create(name, destinationType))) {
+          return null;
+        }
         DestinationImpl result = destinationList.get(name);
         if (result == null) {
           result = createInternal(name, destinationType);
         }
         future.complete(result);
         return result;
-      } catch (IOException e) {
+      } catch (IOException | RuntimeException e) {
         future.completeExceptionally(e);
       }
       return null;
     };
-    taskScheduler.submit(task);
+    try {
+      taskScheduler.submit(task);
+    } catch (RuntimeException failure) {
+      future.completeExceptionally(failure);
+    }
     return future;
   }
 
   public CompletableFuture<DestinationImpl> delete(@NonNull @NotNull DestinationImpl destination) {
     CompletableFuture<DestinationImpl> future = new CompletableFuture<>();
-    Callable<DestinationImpl> task = () -> {
-      DestinationImpl result = deleteInternal(destination);
-      future.complete(result);
-      return result;
-    };
-    taskScheduler.submit(task);
+    try {
+      taskScheduler.submit(() -> beginDelete(destination, future));
+    } catch (RuntimeException failure) {
+      future.completeExceptionally(failure);
+    }
     return future;
   }
 
   public CompletableFuture<DestinationImpl> find(String name) {
     CompletableFuture<DestinationImpl> future = new CompletableFuture<>();
     Callable<Void> task = () -> {
-      future.complete(destinationList.get(name));
+      if (!deferLookup(name, future, () -> find(name))) {
+        future.complete(destinationList.get(name));
+      }
       return null;
     };
-    taskScheduler.submit(task);
+    try {
+      taskScheduler.submit(task);
+    } catch (RuntimeException failure) {
+      future.completeExceptionally(failure);
+    }
     return future;
+  }
+
+  private boolean deferLookup(String name, CompletableFuture<DestinationImpl> future, Supplier<CompletableFuture<DestinationImpl>> lookup) {
+    PendingDeletion pending = pendingDeletions.get(name);
+    if (pending == null) {
+      return false;
+    }
+    pending.completion().thenComposeAsync(ignored -> lookup.get()).whenComplete((value, failure) -> complete(future, value, failure));
+    return true;
+  }
+
+  private static <T> void complete(CompletableFuture<T> future, T value, Throwable failure) {
+    if (failure == null) {
+      future.complete(value);
+    } else {
+      future.completeExceptionally(failure);
+    }
   }
 
   public synchronized CompletableFuture<Integer> size() {
@@ -137,16 +164,28 @@ public class DestinationManagerPipeline {
 
   public CompletableFuture<Boolean> stop() {
     CompletableFuture<Boolean> future = new CompletableFuture<>();
-    Callable<Boolean> task = () -> {
-      try {
-        stopInternal();
-      } catch (Exception e) {
-        logger.log(ServerLogMessages.DESTINATION_MANAGER_EXCEPTION_ON_STOP, e);
-      }
-      future.complete(true);
-      return true;
-    };
-    taskScheduler.submit(task);
+    try {
+      taskScheduler.submit(() -> {
+        CompletableFuture<?>[] deletions = pendingDeletions.values().stream().map(PendingDeletion::completion).toArray(CompletableFuture[]::new);
+        CompletableFuture.allOf(deletions).whenCompleteAsync((ignored, failure) -> {
+          try {
+            taskScheduler.submit(() -> {
+              try {
+                stopInternal();
+                complete(future, true, failure);
+              } catch (RuntimeException exception) {
+                logger.log(ServerLogMessages.DESTINATION_MANAGER_EXCEPTION_ON_STOP, exception);
+                future.completeExceptionally(exception);
+              }
+            });
+          } catch (RuntimeException exception) {
+            future.completeExceptionally(exception);
+          }
+        });
+      });
+    } catch (RuntimeException failure) {
+      future.completeExceptionally(failure);
+    }
     return future;
   }
 
@@ -227,21 +266,48 @@ public class DestinationManagerPipeline {
         || name.charAt(namespace.length()) == '/';
   }
 
-  private DestinationImpl deleteInternal(@NonNull @NotNull DestinationImpl destination) {
+  private void beginDelete(DestinationImpl destination, CompletableFuture<DestinationImpl> future) {
     String namespace = destination.getFullyQualifiedNamespace();
+    PendingDeletion existing = pendingDeletions.get(namespace);
+    if (existing != null && existing.destination() == destination) {
+      existing.completion().whenCompleteAsync((value, failure) -> complete(future, value, failure));
+      return;
+    }
     if (destinationList.get(namespace) != destination) {
-      return null;
+      future.completeAsync(() -> null);
+      return;
     }
-    DestinationImpl delete = destinationList.remove(namespace);
-    StoreMessageTask deleteDestinationTask = new ShutdownPhase1Task(delete, destinationManagerListeners, logger);
-    Future<Response> response = destination.submit(deleteDestinationTask, TASK_QUEUE_PRIORITY_SIZE - 1);
-    long timeout = System.currentTimeMillis() + 10000;
-    while (!response.isDone() && timeout > System.currentTimeMillis()) {
-      LockSupport.parkNanos(10000000);
+    PendingDeletion pending = new PendingDeletion(destination, new CompletableFuture<>());
+    destinationList.remove(namespace);
+    pendingDeletions.put(namespace, pending);
+    pending.completion().whenCompleteAsync((value, failure) -> complete(future, value, failure));
+    try {
+      // The scheduler can execute a submitted task inline. Never drain a destination on the stripe or a caller's engine queue.
+      Thread.startVirtualThread(() -> finishDelete(namespace, pending));
+    } catch (RuntimeException failure) {
+      pendingDeletions.remove(namespace, pending);
+      destinationList.put(namespace, destination);
+      CompletableFuture.runAsync(() -> pending.completion().completeExceptionally(failure));
     }
-    logger.log(AuditEvent.DESTINATION_DELETED, delete.getFullyQualifiedNamespace());
-    return delete;
   }
+
+  private void finishDelete(String namespace, PendingDeletion pending) {
+    try {
+      new ShutdownPhase1Task(pending.destination(), destinationManagerListeners, logger).call();
+      taskScheduler.submit(() -> pendingDeletions.remove(namespace, pending)).get();
+      logger.log(AuditEvent.DESTINATION_DELETED, namespace);
+      pending.completion().complete(pending.destination());
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+      pending.completion().completeExceptionally(interrupted);
+    } catch (ExecutionException failure) {
+      pending.completion().completeExceptionally(failure.getCause());
+    } catch (Exception failure) {
+      pending.completion().completeExceptionally(failure);
+    }
+  }
+
+  private record PendingDeletion(DestinationImpl destination, CompletableFuture<DestinationImpl> completion) {}
 
   private void startInternal() {
     for (DestinationImpl destinationImpl : destinationList.values()) {

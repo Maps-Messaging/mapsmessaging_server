@@ -21,11 +21,10 @@ package io.mapsmessaging.engine.destination.tasks;
 
 import io.mapsmessaging.engine.destination.DestinationImpl;
 import io.mapsmessaging.engine.destination.DestinationUpdateManager;
-import io.mapsmessaging.engine.tasks.BooleanResponse;
 import io.mapsmessaging.engine.tasks.Response;
 import io.mapsmessaging.logging.Logger;
 
-import static io.mapsmessaging.engine.destination.DestinationImpl.TASK_QUEUE_PRIORITY_SIZE;
+import java.io.IOException;
 
 public class ShutdownPhase1Task extends StoreMessageTask {
 
@@ -41,12 +40,9 @@ public class ShutdownPhase1Task extends StoreMessageTask {
   }
 
   @Override
-  public Response taskCall() {
-    destination.pauseClientRequests();
-    DeleteDestinationTask deleteDestinationTask = new DeleteDestinationTask(destination, listener, logger);
-    deleteDestinationTask.taskCall();
-    destination.submit(deleteDestinationTask, TASK_QUEUE_PRIORITY_SIZE - 1);
-    return new BooleanResponse(true);
+  public Response taskCall() throws IOException {
+    // The manager invokes this coordinator outside both destination schedulers.
+    return new DeleteDestinationTask(destination, listener, logger).taskCall();
   }
 
 }

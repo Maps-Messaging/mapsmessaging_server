@@ -55,6 +55,8 @@ import io.mapsmessaging.utilities.queue.EventReaperQueue;
 import io.mapsmessaging.utilities.stats.StatsFactory;
 import io.mapsmessaging.utilities.threads.SimpleTaskScheduler;
 import io.mapsmessaging.utilities.threads.tasks.PriorityConcurrentTaskScheduler;
+import io.mapsmessaging.utilities.threads.tasks.ThreadLocalContext;
+import io.mapsmessaging.utilities.threads.tasks.ThreadStateContext;
 import io.mapsmessaging.utilities.threads.tasks.PriorityTaskScheduler;
 import io.mapsmessaging.utilities.threads.tasks.SingleConcurrentTaskScheduler;
 import io.mapsmessaging.utilities.threads.tasks.TaskScheduler;
@@ -444,10 +446,19 @@ public class DestinationImpl implements BaseDestination {
   }
 
   public void delete() throws IOException {
+    ThreadStateContext context = ThreadLocalContext.get();
+    Object domain = context == null ? null : context.get("domain");
+    if (RESOURCE_TASK_KEY.equals(domain) || SUBSCRIPTION_TASK_KEY.equals(domain)) {
+      throw new IOException("Destination deletion cannot drain an engine scheduler from its own task");
+    }
     if (markClosedAndStopReaper()) {
       if (resourceStatistics != null) {
         resourceStatistics.close();
       }
+      if (delayScheduler != null) {
+        delayScheduler.cancel(true);
+      }
+      drainForDeletion();
       if (transactionMessageManager != null) {
         transactionMessageManager.delete();
       }
@@ -458,7 +469,6 @@ public class DestinationImpl implements BaseDestination {
         schemaSubscriptionManager.close();
       }
       if (delayedMessageManager != null) {
-        delayScheduler.cancel(true);
         delayedMessageManager.delete();
       }
       if (retainManager != null) {
@@ -469,6 +479,36 @@ public class DestinationImpl implements BaseDestination {
         destinationJMXBean.close();
       }
       SimpleTaskScheduler.getInstance().schedule(()->deleteFile(new File(getPhysicalLocation()), 0), 10, TimeUnit.SECONDS);
+    }
+  }
+
+  /**
+   * Stop delivery on its owning queue, then drain resource work before shutting down the subscription queue.
+   * After both queues terminate, the deletion coordinator has exclusive access to the destination's resources.
+   */
+  private void drainForDeletion() throws IOException {
+    try {
+      Future<Response> paused = subscriptionTaskQueue.submitAsync(() -> {
+        pauseClientRequests();
+        if (schemaSubscriptionManager != null) {
+          schemaSubscriptionManager.pause();
+        }
+        return new io.mapsmessaging.engine.tasks.VoidResponse();
+      });
+      paused.get(10, TimeUnit.SECONDS);
+      resourceTaskQueue.shutdown();
+      if (!resourceTaskQueue.awaitTermination(10, TimeUnit.SECONDS)) {
+        throw new IOException("Timed out draining destination resource tasks");
+      }
+      stopSubscriptions();
+      if (!subscriptionTaskQueue.awaitTermination(10, TimeUnit.SECONDS)) {
+        throw new IOException("Timed out draining destination subscription tasks");
+      }
+    } catch (InterruptedException interrupted) {
+      Thread.currentThread().interrupt();
+      throw new IOException("Interrupted draining destination tasks", interrupted);
+    } catch (ExecutionException | TimeoutException | RejectedExecutionException failure) {
+      throw new IOException("Unable to drain destination tasks", failure);
     }
   }
 
@@ -731,6 +771,9 @@ public class DestinationImpl implements BaseDestination {
   }
 
   private Callable<Response> createStoreMessageTask(Message message, boolean asynchronous) throws IOException {
+    if (closed) {
+      throw new IOException("Destination is closed");
+    }
     if(message.isBound()){
       throw new IOException("Message is bound to another destination, can not loop events");
     }
