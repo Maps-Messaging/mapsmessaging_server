@@ -45,8 +45,6 @@ import static org.mockito.Mockito.when;
 
 class McpManagerTest {
 
-  private static final String TOKEN_A = "a".repeat(32);
-  private static final String TOKEN_B = "b".repeat(32);
   private static final String PING = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}";
   private static final String LIST = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}";
   private static final String INITIALIZE = """
@@ -55,81 +53,77 @@ class McpManagerTest {
   private final McpManager manager = McpManager.getInstance();
 
   @Test
-  void distinctProvidersIsolateCredentialsToolsAndServerMetadata() throws IOException {
-    try (McpRegistration first = manager.register("alpha", new McpProviderConfig(TOKEN_A), provider("alpha", List.of(tool("alpha_read", args -> new JsonObject()))));
-         McpRegistration second = manager.register("beta", new McpProviderConfig(TOKEN_B), provider("beta", List.of(tool("beta_read", args -> new JsonObject()))))) {
-      assertEquals(401, post("alpha", TOKEN_B, LIST).getStatus());
-      assertEquals(401, post("beta", TOKEN_A, LIST).getStatus());
-      assertEquals("alpha_read", result(post("alpha", TOKEN_A, LIST)).getAsJsonArray("tools").get(0).getAsJsonObject().get("name").getAsString());
-      assertEquals("beta_read", result(post("beta", TOKEN_B, LIST)).getAsJsonArray("tools").get(0).getAsJsonObject().get("name").getAsString());
-      assertEquals("alpha", result(post("alpha", TOKEN_A, INITIALIZE)).getAsJsonObject("serverInfo").get("name").getAsString());
-      assertEquals("beta", result(post("beta", TOKEN_B, INITIALIZE)).getAsJsonObject("serverInfo").get("name").getAsString());
-      assertEquals(-32602, body(post("alpha", TOKEN_A, call("beta_read"))).getAsJsonObject("error").get("code").getAsInt());
-      assertEquals(404, post("missing", TOKEN_A, LIST).getStatus());
+  void distinctProvidersIsolateToolsAndServerMetadata() throws IOException {
+    try (McpRegistration first = manager.register("alpha", new McpProviderConfig(), provider("alpha", List.of(tool("alpha_read", args -> new JsonObject()))));
+         McpRegistration second = manager.register("beta", new McpProviderConfig(), provider("beta", List.of(tool("beta_read", args -> new JsonObject()))))) {
+      assertEquals("alpha_read", result(post("alpha", LIST)).getAsJsonArray("tools").get(0).getAsJsonObject().get("name").getAsString());
+      assertEquals("beta_read", result(post("beta", LIST)).getAsJsonArray("tools").get(0).getAsJsonObject().get("name").getAsString());
+      assertEquals("alpha", result(post("alpha", INITIALIZE)).getAsJsonObject("serverInfo").get("name").getAsString());
+      assertEquals("beta", result(post("beta", INITIALIZE)).getAsJsonObject("serverInfo").get("name").getAsString());
+      assertEquals(-32602, body(post("alpha", call("beta_read"))).getAsJsonObject("error").get("code").getAsInt());
+      assertEquals(404, post("missing", LIST).getStatus());
     }
   }
 
   @Test
-  void namesCredentialsAndToolDefinitionsAreValidatedBeforeRegistration() throws IOException {
+  void namesLimitsAndToolDefinitionsAreValidatedBeforeRegistration() throws IOException {
     McpProvider provider = provider("alpha", List.of(tool("read", args -> new JsonObject())));
-    assertThrows(IllegalArgumentException.class, () -> manager.register("../alpha", new McpProviderConfig(TOKEN_A), provider));
-    assertThrows(IllegalArgumentException.class, () -> new McpProviderConfig("short"));
-    assertThrows(IllegalArgumentException.class, () -> new McpProviderConfig(TOKEN_A, 0, 1024, 256, 1, 1));
-    try (McpRegistration registration = manager.register("alpha", new McpProviderConfig(TOKEN_A), provider)) {
-      assertThrows(IllegalStateException.class, () -> manager.register("alpha", new McpProviderConfig(TOKEN_B), provider));
-      assertThrows(IllegalArgumentException.class, () -> manager.register("beta", new McpProviderConfig(TOKEN_A), provider));
-      assertThrows(IllegalArgumentException.class, () -> manager.register("beta", new McpProviderConfig(TOKEN_B),
+    assertThrows(IllegalArgumentException.class, () -> manager.register("../alpha", new McpProviderConfig(), provider));
+    assertThrows(IllegalArgumentException.class, () -> new McpProviderConfig(0, 1024, 256, 1, 1));
+    try (McpRegistration registration = manager.register("alpha", new McpProviderConfig(), provider)) {
+      assertThrows(IllegalStateException.class, () -> manager.register("alpha", new McpProviderConfig(), provider));
+      assertThrows(IllegalArgumentException.class, () -> manager.register("beta", new McpProviderConfig(),
           provider("beta", List.of(tool("duplicate", args -> new JsonObject()), tool("duplicate", args -> new JsonObject())))));
-      assertEquals(404, post("beta", TOKEN_B, PING).getStatus());
-      assertEquals(200, post("alpha", TOKEN_A, PING).getStatus());
+      assertEquals(404, post("beta", PING).getStatus());
+      assertEquals(200, post("alpha", PING).getStatus());
     }
   }
 
   @Test
   void closingOneRegistrationCannotAffectAnotherOrItsReplacement() throws IOException {
     McpProvider provider = provider("alpha", List.of());
-    try (McpRegistration first = manager.register("alpha", new McpProviderConfig(TOKEN_A), provider);
-         McpRegistration second = manager.register("beta", new McpProviderConfig(TOKEN_B), provider("beta", List.of()))) {
+    try (McpRegistration first = manager.register("alpha", new McpProviderConfig(), provider);
+         McpRegistration second = manager.register("beta", new McpProviderConfig(), provider("beta", List.of()))) {
       first.close();
-      assertEquals(404, post("alpha", TOKEN_A, PING).getStatus());
-      assertEquals(200, post("beta", TOKEN_B, PING).getStatus());
-      try (McpRegistration replacement = manager.register("alpha", new McpProviderConfig(TOKEN_A), provider)) {
+      assertEquals(404, post("alpha", PING).getStatus());
+      assertEquals(200, post("beta", PING).getStatus());
+      try (McpRegistration replacement = manager.register("alpha", new McpProviderConfig(), provider)) {
         first.close();
-        assertEquals(200, post("alpha", TOKEN_A, PING).getStatus());
+        assertEquals(200, post("alpha", PING).getStatus());
       }
-      assertEquals(200, post("beta", TOKEN_B, PING).getStatus());
+      assertEquals(200, post("beta", PING).getStatus());
     }
   }
 
   @Test
   void requestLimitsAreIndependentAndProviderNameIsRequired() throws IOException {
     AtomicLong clock = new AtomicLong();
-    McpProviderConfig limited = new McpProviderConfig(TOKEN_A, 128, 1024, 256, 1, 1);
+    McpProviderConfig limited = new McpProviderConfig(128, 1024, 256, 1, 1);
     try (McpRegistration first = manager.register("twin", limited, provider("twin", List.of()), clock::get);
-         McpRegistration second = manager.register("beta", new McpProviderConfig(TOKEN_B), provider("beta", List.of()), clock::get)) {
-      assertEquals(200, post("twin", TOKEN_A, PING).getStatus());
-      assertEquals(429, post("twin", TOKEN_A, PING).getStatus());
-      assertEquals(404, manager.handle("twin", request(McpManager.REST_PATH, TOKEN_A, PING)).getStatus());
-      assertEquals(200, post("beta", TOKEN_B, PING).getStatus());
-      assertEquals(404, manager.handle("beta", request(McpManager.REST_PATH, TOKEN_B, PING)).getStatus());
+         McpRegistration second = manager.register("beta", new McpProviderConfig(), provider("beta", List.of()), clock::get)) {
+      assertEquals(200, post("twin", PING).getStatus());
+      assertEquals(429, post("twin", PING).getStatus());
+      assertEquals(404, manager.handle("twin", request(McpManager.REST_PATH, PING)).getStatus());
+      assertEquals(200, post("beta", PING).getStatus());
+      assertEquals(404, manager.handle("beta", request(McpManager.REST_PATH, PING)).getStatus());
       clock.addAndGet(TimeUnit.SECONDS.toNanos(1));
-      assertEquals(413, post("twin", TOKEN_A, " ".repeat(129)).getStatus());
-      assertEquals(200, post("beta", TOKEN_B, PING).getStatus());
+      assertEquals(413, post("twin", " ".repeat(129)).getStatus());
+      assertEquals(200, post("beta", PING).getStatus());
     }
   }
 
   @Test
   void defaultRateLimitResetsAtNextWindowWithoutSleeps() throws IOException {
     AtomicLong clock = new AtomicLong();
-    try (McpRegistration registration = manager.register("alpha", new McpProviderConfig(TOKEN_A), provider("alpha", List.of()), clock::get)) {
+    try (McpRegistration registration = manager.register("alpha", new McpProviderConfig(), provider("alpha", List.of()), clock::get)) {
       for (int index = 0; index < McpProviderConfig.REQUESTS_PER_SECOND; index++) {
-        assertEquals(200, post("alpha", TOKEN_A, PING).getStatus());
+        assertEquals(200, post("alpha", PING).getStatus());
       }
-      Response blocked = post("alpha", TOKEN_A, PING);
+      Response blocked = post("alpha", PING);
       assertEquals(429, blocked.getStatus());
       assertEquals("1", blocked.getHeaderString("Retry-After"));
       clock.addAndGet(TimeUnit.SECONDS.toNanos(1));
-      assertEquals(200, post("alpha", TOKEN_A, PING).getStatus());
+      assertEquals(200, post("alpha", PING).getStatus());
     }
   }
 
@@ -153,18 +147,18 @@ class McpManagerTest {
     assertTrue(tools.call("large", new JsonObject()).get("isError").getAsBoolean());
   }
 
-  private Response post(String name, String token, String payload) throws IOException {
-    return manager.handle(name, request(McpManager.REST_PATH + "/" + name, token, payload));
+  private Response post(String name, String payload) throws IOException {
+    return manager.handle(name, request(McpManager.REST_PATH + "/" + name, payload));
   }
 
-  private static HttpServletRequest request(String path, String token, String payload) throws IOException {
+  private static HttpServletRequest request(String path, String payload) throws IOException {
     HttpServletRequest request = mock(HttpServletRequest.class);
     when(request.getRequestURI()).thenReturn(path);
     when(request.getMethod()).thenReturn("POST");
     when(request.getRemoteAddr()).thenReturn("127.0.0.1");
     when(request.getLocalAddr()).thenReturn("127.0.0.1");
     when(request.getLocalPort()).thenReturn(8080);
-    Map<String, String> headers = Map.of("Host", "127.0.0.1:8080", "Authorization", "Bearer " + token, "Content-Type", "application/json",
+    Map<String, String> headers = Map.of("Host", "127.0.0.1:8080", "Content-Type", "application/json",
         "Accept", "application/json, text/event-stream");
     when(request.getHeaders(org.mockito.ArgumentMatchers.anyString())).thenAnswer(invocation -> {
       String value = headers.get(invocation.getArgument(0));

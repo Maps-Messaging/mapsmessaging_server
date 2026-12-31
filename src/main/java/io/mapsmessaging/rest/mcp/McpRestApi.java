@@ -18,7 +18,6 @@
 
 package io.mapsmessaging.rest.mcp;
 
-import io.mapsmessaging.rest.auth.ResourceManagedAuthentication;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.servlet.http.HttpServletRequest;
@@ -43,49 +42,42 @@ import static io.mapsmessaging.rest.api.Constants.URI_PATH;
 public final class McpRestApi {
 
   @POST
-  @ResourceManagedAuthentication
-  @Operation(summary = "Process a named MCP provider request", description = "Local-only, bearer-authenticated, stateless Streamable HTTP.")
+  @Operation(summary = "Process a named MCP provider request", description = "Local-only, standard Maps REST authentication, stateless Streamable HTTP.")
   public Response postProvider(@PathParam("provider") String provider, @Context HttpServletRequest request) throws IOException {
     return McpManager.getInstance().handle(provider, request);
   }
 
   @GET
-  @ResourceManagedAuthentication
   @Operation(hidden = true)
   public Response getProvider(@PathParam("provider") String provider, @Context HttpServletRequest request) throws IOException {
     return McpManager.getInstance().handle(provider, request);
   }
 
   @DELETE
-  @ResourceManagedAuthentication
   @Operation(hidden = true)
   public Response deleteProvider(@PathParam("provider") String provider, @Context HttpServletRequest request) throws IOException {
     return McpManager.getInstance().handle(provider, request);
   }
 
   @HEAD
-  @ResourceManagedAuthentication
   @Operation(hidden = true)
   public Response headProvider(@PathParam("provider") String provider, @Context HttpServletRequest request) throws IOException {
     return McpManager.getInstance().handle(provider, request);
   }
 
   @OPTIONS
-  @ResourceManagedAuthentication
   @Operation(hidden = true)
   public Response optionsProvider(@PathParam("provider") String provider, @Context HttpServletRequest request) throws IOException {
     return McpManager.getInstance().handle(provider, request);
   }
 
   @PUT
-  @ResourceManagedAuthentication
   @Operation(hidden = true)
   public Response putProvider(@PathParam("provider") String provider, @Context HttpServletRequest request) throws IOException {
     return McpManager.getInstance().handle(provider, request);
   }
 
   @PATCH
-  @ResourceManagedAuthentication
   @Operation(hidden = true)
   public Response patchProvider(@PathParam("provider") String provider, @Context HttpServletRequest request) throws IOException {
     return McpManager.getInstance().handle(provider, request);

@@ -18,10 +18,7 @@
 
 package io.mapsmessaging.rest.mcp;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-
-/** Independent credentials and resource limits for one active provider. */
+/** Resource limits for one active provider. */
 public final class McpProviderConfig {
 
   public static final int MAX_REQUEST_BYTES = 64 * 1024;
@@ -30,28 +27,23 @@ public final class McpProviderConfig {
   public static final int REQUESTS_PER_SECOND = 30;
   public static final int MAX_CONCURRENT_REQUESTS = 2;
 
-  private final byte[] authorization;
   private final int maxRequestBytes;
   private final int maxResponseBytes;
   private final int maxResultChars;
   private final int requestsPerSecond;
   private final int maxConcurrentRequests;
 
-  public McpProviderConfig(String token) {
-    this(token, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, MAX_RESULT_CHARS, REQUESTS_PER_SECOND, MAX_CONCURRENT_REQUESTS);
+  public McpProviderConfig() {
+    this(MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES, MAX_RESULT_CHARS, REQUESTS_PER_SECOND, MAX_CONCURRENT_REQUESTS);
   }
 
   /** Providers can select lower limits without increasing the server's MCP safety ceilings. */
-  public McpProviderConfig(String token, int maxRequestBytes, int maxResponseBytes, int maxResultChars, int requestsPerSecond, int maxConcurrentRequests) {
-    if (token == null || !token.matches("[A-Za-z0-9._~-]{32,512}")) {
-      throw new IllegalArgumentException("MCP token must contain 32 to 512 URL-safe characters");
-    }
+  public McpProviderConfig(int maxRequestBytes, int maxResponseBytes, int maxResultChars, int requestsPerSecond, int maxConcurrentRequests) {
     this.maxRequestBytes = limit(maxRequestBytes, 1, MAX_REQUEST_BYTES);
     this.maxResponseBytes = limit(maxResponseBytes, 256, MAX_RESPONSE_BYTES);
     this.maxResultChars = limit(maxResultChars, 128, MAX_RESULT_CHARS);
     this.requestsPerSecond = limit(requestsPerSecond, 1, REQUESTS_PER_SECOND);
     this.maxConcurrentRequests = limit(maxConcurrentRequests, 1, MAX_CONCURRENT_REQUESTS);
-    authorization = ("Bearer " + token).getBytes(StandardCharsets.UTF_8);
   }
 
   private static int limit(int value, int min, int max) {
@@ -59,14 +51,6 @@ public final class McpProviderConfig {
       throw new IllegalArgumentException("MCP provider limit outside supported range");
     }
     return value;
-  }
-
-  boolean authenticates(String supplied) {
-    return supplied != null && MessageDigest.isEqual(authorization, supplied.getBytes(StandardCharsets.UTF_8));
-  }
-
-  boolean sameCredential(McpProviderConfig other) {
-    return MessageDigest.isEqual(authorization, other.authorization);
   }
 
   int maxRequestBytes() {

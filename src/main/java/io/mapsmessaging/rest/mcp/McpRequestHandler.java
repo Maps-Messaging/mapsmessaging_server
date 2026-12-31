@@ -35,7 +35,7 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.function.LongSupplier;
 
-/** MCP transport validation and limits, using the Maps REST listener. */
+/** MCP transport validation and limits, after the standard Maps REST authentication filter. */
 final class McpRequestHandler {
 
   private final McpManager manager;
@@ -57,10 +57,6 @@ final class McpRequestHandler {
     concurrent = new Semaphore(configuration.maxConcurrentRequests());
   }
 
-  boolean usesCredential(McpProviderConfig other) {
-    return configuration.sameCredential(other);
-  }
-
   Response handle(HttpServletRequest request) throws IOException {
     String path = request.getRequestURI();
     if (!(McpManager.REST_PATH + "/" + name).equals(path) || request.getQueryString() != null) {
@@ -68,10 +64,6 @@ final class McpRequestHandler {
     }
     if (!isLocal(request)) {
       return response(403).build();
-    }
-    String supplied = single(request, "Authorization");
-    if (!configuration.authenticates(supplied)) {
-      return response(401).header("WWW-Authenticate", "Bearer").build();
     }
     if (!"POST".equals(request.getMethod())) {
       return response(405).header("Allow", "POST").build();

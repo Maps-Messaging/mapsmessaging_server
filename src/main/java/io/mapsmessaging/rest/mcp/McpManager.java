@@ -59,11 +59,6 @@ public final class McpManager {
     if (providers.containsKey(name)) {
       throw new IllegalStateException("MCP provider already registered: " + name);
     }
-    for (McpRequestHandler active : providers.values()) {
-      if (active.usesCredential(configuration)) {
-        throw new IllegalArgumentException("MCP providers must use distinct credentials");
-      }
-    }
     McpRequestHandler handler = new McpRequestHandler(this, name, configuration, provider, clock);
     providers.put(name, handler);
     return () -> unregister(name, handler);
