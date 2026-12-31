@@ -32,6 +32,7 @@ import io.mapsmessaging.network.ProtocolClientConnection;
 import io.mapsmessaging.test.WaitForState;
 import java.util.Map;
 import java.util.Queue;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -178,6 +179,43 @@ class SessionTest extends MessageAPITest implements ProtocolMessageListener {
       if (SessionManagerTest.getInstance().getIdleSubscriptions(sessionName) != null) {
         SessionManagerTest.getInstance().closeIdleSession(sessionName);
       }
+    }
+  }
+
+  @Test
+  void lifecycleDeletionReleasesPublisherAndSubscriberCachesAndRecreatesSubscriptions() throws Exception {
+    String topic = "/transient-test/" + UUID.randomUUID();
+    Session publisher = createSession("lifecycle-publisher-" + UUID.randomUUID(), 5, 2, false, this);
+    Session subscriber = createSession("lifecycle-subscriber-" + UUID.randomUUID(), 5, 2, false, this);
+    Destination replacement = null;
+    try {
+      Destination original = publisher.findDestination(topic, DestinationType.TOPIC).get(5, TimeUnit.SECONDS);
+      Destination subscriberHandle = subscriber.findDestination(topic, DestinationType.TOPIC).get(5, TimeUnit.SECONDS);
+      subscriber.addSubscription(new SubscriptionContextBuilder(topic, ClientAcknowledgement.AUTO).build());
+      Assertions.assertSame(original.destinationImpl, subscriberHandle.destinationImpl);
+      String namespace = original.getFullyQualifiedNamespace();
+      Assertions.assertTrue(publisher.destinations.containsKey(namespace));
+      Assertions.assertTrue(subscriber.destinations.containsKey(namespace));
+
+      publisher.deleteForLifecycle(original).get(30, TimeUnit.SECONDS);
+      Assertions.assertTrue(original.isClosed());
+      Assertions.assertFalse(publisher.destinations.containsKey(namespace));
+      Assertions.assertFalse(subscriber.destinations.containsKey(namespace));
+
+      replacement = publisher.findDestination(topic, DestinationType.TOPIC).get(5, TimeUnit.SECONDS);
+      Assertions.assertNotSame(original.destinationImpl, replacement.destinationImpl);
+      publisher.deleteForLifecycle(original).get(5, TimeUnit.SECONDS);
+      Assertions.assertFalse(replacement.isClosed());
+      messageList.clear();
+      replacement.storeMessage(new MessageBuilder().setOpaqueData(new byte[]{42}).build());
+      WaitForState.waitFor(5, TimeUnit.SECONDS, () -> !messageList.isEmpty());
+      Assertions.assertFalse(messageList.isEmpty(), "Exact subscriber must resume on the recreated topic");
+    } finally {
+      if (replacement != null) {
+        publisher.deleteDestination(replacement).get(30, TimeUnit.SECONDS);
+      }
+      close(subscriber);
+      close(publisher);
     }
   }
 

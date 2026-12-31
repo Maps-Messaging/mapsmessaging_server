@@ -216,7 +216,7 @@ public class Session {
 
   /**
    * Retire an explicitly owned topic while preserving subscription definitions for recreation.
-   * This is destructive for the old topic\u0027s stored state; the caller must establish ownership and eligibility.
+   * This is destructive for the old topic's stored state; the caller must establish ownership and eligibility.
    */
   public CompletableFuture<Void> deleteForLifecycle(Destination destination) {
     return finishDestinationDeletion(sessionImpl.deleteForLifecycle(destination.destinationImpl));
