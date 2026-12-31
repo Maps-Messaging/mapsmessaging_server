@@ -295,13 +295,20 @@ public class DestinationImpl implements BaseDestination {
   //</editor-fold>
 
   //<editor-fold desc="Shutdown functions">
-  public void close() throws IOException {
+  private boolean markClosedAndStopReaper() {
+    boolean wasOpen;
     synchronized (reaperLock) {
+      wasOpen = !closed;
       closed = true;
       reaperPending = false;
       reaperRetries.clear();
     }
     reaperFuture.cancel(false);
+    return wasOpen;
+  }
+
+  public void close() throws IOException {
+    markClosedAndStopReaper();
     resource.close();
     retainManager.close();
     if (delayedMessageManager != null) {
@@ -437,8 +444,10 @@ public class DestinationImpl implements BaseDestination {
   }
 
   public void delete() throws IOException {
-    if (!closed) {
-      closed = true;
+    if (markClosedAndStopReaper()) {
+      if (resourceStatistics != null) {
+        resourceStatistics.close();
+      }
       if (transactionMessageManager != null) {
         transactionMessageManager.delete();
       }

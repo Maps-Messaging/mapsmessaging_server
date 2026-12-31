@@ -40,7 +40,9 @@ import io.mapsmessaging.test.BaseTestConfig;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.lang.reflect.Field;
 import java.nio.file.Path;
+import java.util.concurrent.Future;
 import java.util.ArrayDeque;
 import java.util.List;
 import java.util.UUID;
@@ -53,6 +55,33 @@ class GlobalMessageExpiryInFlightTest extends BaseTestConfig {
 
   @TempDir
   Path storageRoot;
+
+  @Test
+  void deletionCancelsDestinationScheduledWork() throws Exception {
+    DestinationImpl destination = topic(-1);
+    Field reaperField = DestinationImpl.class.getDeclaredField("reaperFuture");
+    reaperField.setAccessible(true);
+    Future<?> reaper = (Future<?>) reaperField.get(destination);
+    Field delayField = DestinationImpl.class.getDeclaredField("delayScheduler");
+    delayField.setAccessible(true);
+    Future<?> delay = (Future<?>) delayField.get(destination);
+    Field statisticsField = destination.getResourceStatistics().getClass().getDeclaredField("future");
+    statisticsField.setAccessible(true);
+    Future<?> statistics = (Future<?>) statisticsField.get(destination.getResourceStatistics());
+    try {
+      assertFalse(reaper.isCancelled());
+      assertFalse(delay.isCancelled());
+      destination.delete();
+      assertTrue(destination.isClosed());
+      assertTrue(reaper.isCancelled());
+      assertTrue(delay.isCancelled());
+      if (statistics != null) {
+        assertTrue(statistics.isCancelled());
+      }
+    } finally {
+      destination.delete();
+    }
+  }
 
   @Test
   void expiry_preserves_protocol_tracking_until_a_late_ack_completes() throws Exception {
