@@ -32,24 +32,34 @@ import io.mapsmessaging.engine.destination.subscription.tasks.SubscriptionTransa
 import io.mapsmessaging.engine.destination.subscription.transaction.FixedCreditManager;
 import io.mapsmessaging.engine.destination.subscription.transaction.IndividualAcknowledgementController;
 import io.mapsmessaging.engine.resources.MessageExpiryHandler;
+import io.mapsmessaging.engine.resources.ResourceFactory;
 import io.mapsmessaging.engine.session.SessionImpl;
 import io.mapsmessaging.engine.tasks.LongResponse;
 import io.mapsmessaging.engine.tasks.MessageResponse;
 import io.mapsmessaging.engine.tasks.SubscriptionResponse;
 import io.mapsmessaging.test.BaseTestConfig;
+import io.mapsmessaging.utilities.threads.SimpleTaskScheduler;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.MockedStatic;
 
 import java.lang.reflect.Field;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class GlobalMessageExpiryInFlightTest extends BaseTestConfig {
 
@@ -80,6 +90,30 @@ class GlobalMessageExpiryInFlightTest extends BaseTestConfig {
       }
     } finally {
       destination.delete();
+    }
+  }
+
+  @Test
+  void rejectedDirectoryCleanupDoesNotPreventLogicalRetirement() throws Exception {
+    DestinationImpl destination = topic(-1);
+    Path directory = Path.of(destination.getPhysicalLocation());
+    Path metadata = directory.resolve(ResourceFactory.RESOURCE_FILE_NAME);
+    SimpleTaskScheduler scheduler = mock(SimpleTaskScheduler.class);
+    when(scheduler.schedule(any(Runnable.class), eq(10L), eq(TimeUnit.SECONDS)))
+        .thenThrow(new RejectedExecutionException("Directory cleanup unavailable"));
+    try {
+      assertTrue(Files.exists(metadata));
+      try (MockedStatic<SimpleTaskScheduler> factory = mockStatic(SimpleTaskScheduler.class)) {
+        factory.when(SimpleTaskScheduler::getInstance).thenReturn(scheduler);
+        assertDoesNotThrow(destination::delete);
+        verify(scheduler).schedule(any(Runnable.class), eq(10L), eq(TimeUnit.SECONDS));
+      }
+      assertTrue(destination.isClosed());
+      assertFalse(Files.exists(metadata));
+      assertNull(ResourceFactory.getInstance().scanForProperties(directory.toFile()));
+    } finally {
+      destination.delete();
+      DestinationImpl.deleteFile(directory.toFile(), 0);
     }
   }
 
