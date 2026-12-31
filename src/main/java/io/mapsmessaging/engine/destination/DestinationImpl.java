@@ -490,7 +490,27 @@ public class DestinationImpl implements BaseDestination {
       if (destinationJMXBean != null) {
         destinationJMXBean.close();
       }
-      SimpleTaskScheduler.getInstance().schedule(()->deleteFile(new File(getPhysicalLocation()), 0), 10, TimeUnit.SECONDS);
+      retireStorageDirectory();
+    }
+  }
+
+  /** Retire recovery metadata before the namespace can be recreated; physical cleanup is UUID-scoped. */
+  private void retireStorageDirectory() throws IOException {
+    String location = getPhysicalLocation();
+    if (location.isEmpty()) {
+      return;
+    }
+    File directory = new File(location);
+    Files.deleteIfExists(new File(directory, ResourceFactory.RESOURCE_FILE_NAME).toPath());
+    scheduleDirectoryDeletion(directory, 0);
+  }
+
+  private static void scheduleDirectoryDeletion(File directory, int count) {
+    try {
+      SimpleTaskScheduler.getInstance().schedule(() -> deleteFile(directory, count), 10, TimeUnit.SECONDS);
+    } catch (RuntimeException failure) {
+      // The destination is retired. Failure to schedule old UUID cleanup must not reserve its namespace.
+      logger.log(ServerLogMessages.DESTINATION_MANAGER_DIRECTORY_CLEANUP_FAILED, failure, directory.getAbsolutePath());
     }
   }
 
@@ -547,8 +567,12 @@ public class DestinationImpl implements BaseDestination {
     } catch (IOException e) {
       failedFiles.append(directoryToBeDeleted.getAbsolutePath()).append(",");
     }
-    if (!failedFiles.isEmpty() && recursionDepth < 3) {
-      SimpleTaskScheduler.getInstance().schedule(() -> deleteFile(directoryToBeDeleted, recursionDepth), 10, TimeUnit.SECONDS);
+    if (!failedFiles.isEmpty()) {
+      if (recursionDepth < 3) {
+        scheduleDirectoryDeletion(directoryToBeDeleted, recursionDepth);
+      } else {
+        logger.log(ServerLogMessages.DESTINATION_MANAGER_DIRECTORY_CLEANUP_FAILED, directoryToBeDeleted.getAbsolutePath());
+      }
     }
   }
 

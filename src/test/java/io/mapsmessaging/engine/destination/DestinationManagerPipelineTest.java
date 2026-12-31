@@ -106,14 +106,14 @@ class DestinationManagerPipelineTest {
   }
 
   @Test
-  void failedDeletionDoesNotReportSuccessOrExposePartiallyDeletedNamespace() throws Exception {
+  void failedLogicalTeardownDoesNotReportSuccessOrExposePartiallyDeletedNamespace() throws Exception {
     DestinationUpdateManager listeners = new DestinationUpdateManager();
     DestinationManagerListener listener = mock(DestinationManagerListener.class);
     listeners.add(listener);
     DestinationManagerPipeline pipeline = new DestinationManagerPipeline(mock(DestinationConfigDTO.class), Map.of(), listeners);
     DestinationImpl original = mock(DestinationImpl.class);
     when(original.getFullyQualifiedNamespace()).thenReturn("/transient/asset");
-    IOException failure = new IOException("storage deletion failed");
+    IOException failure = new IOException("logical teardown failed");
     doThrow(failure).when(original).delete();
     pipeline.put(original);
 

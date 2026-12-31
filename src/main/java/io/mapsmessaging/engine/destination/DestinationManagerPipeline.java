@@ -49,7 +49,7 @@ import java.util.function.Supplier;
 public class DestinationManagerPipeline {
 
   private final Map<String, DestinationImpl> destinationList;
-  // Accessed only by the stripe. A failed teardown retains its reservation rather than exposing a partially deleted topic.
+  // Accessed only by the stripe. Reserve the namespace through logical teardown, not deferred cleanup of the old UUID directory.
   private final Map<String, PendingDeletion> pendingDeletions = new HashMap<>();
   private final Logger logger = LoggerFactory.getLogger(DestinationManagerPipeline.class);
   private final DestinationConfigDTO rootPath;
