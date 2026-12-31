@@ -63,6 +63,14 @@ NetworkStreamManager:
   #     assemblyType: LENGTH_PREFIX
   #     schemaName: vessel-position
   #     topic: "/vessels/{position.mmsi}"
+  #     topicIdleTimeoutMillis: 900000
+  #
+  # Optional idle retirement of explicitly stream-owned dynamic topics.
+  # topicIdleTimeoutMillis defaults to 0 (disabled); positive values are milliseconds.
+  # Activity is shared across managed feeds targeting the same resolved topic.
+  # Fixed topics, potentially overlapping unmanaged templates, retained state and
+  # outstanding stored messages are preserved. Do not enable on namespaces shared
+  # with unrelated producers. Startup reconciliation is not performed.
   #
   # Optional event extraction from a schema-decoded document. eventQuery
   # selects a JSON object or array of objects; each object is published in

@@ -46,6 +46,7 @@ public class StreamProtocolConfig extends StreamProtocolConfigDTO implements Con
     httpMethod = config.getProperty("httpMethod", httpMethod);
     httpBody = config.getProperty("httpBody", httpBody);
     pollInterval = config.getLongProperty("pollInterval", pollInterval);
+    topicIdleTimeoutMillis = validateIdleTimeout(config.getLongProperty("topicIdleTimeoutMillis", topicIdleTimeoutMillis));
     initialDelay = config.getLongProperty("initialDelay", initialDelay);
     responseTimeout = config.getLongProperty("responseTimeout", responseTimeout);
     webSocketSubprotocol = config.getProperty("webSocketSubprotocol", webSocketSubprotocol);
@@ -57,12 +58,20 @@ public class StreamProtocolConfig extends StreamProtocolConfigDTO implements Con
     }
   }
 
+  private static long validateIdleTimeout(long timeout) {
+    if (timeout < 0) {
+      throw new IllegalArgumentException("topicIdleTimeoutMillis must be nonnegative");
+    }
+    return timeout;
+  }
+
   @Override
   public boolean update(BaseConfigDTO config) {
     if (!(config instanceof StreamProtocolConfigDTO updated)) {
       return false;
     }
-    boolean changed = !Objects.equals(topic, updated.getTopic()) || !Objects.equals(schemaName, updated.getSchemaName())
+    long idleTimeout = validateIdleTimeout(updated.getTopicIdleTimeoutMillis());
+    boolean changed = topicIdleTimeoutMillis != idleTimeout || !Objects.equals(topic, updated.getTopic()) || !Objects.equals(schemaName, updated.getSchemaName())
         || !Objects.equals(eventQuery, updated.getEventQuery()) || assemblyType != updated.getAssemblyType()
         || maxBufferSize != updated.getMaxBufferSize() || lengthFieldSize != updated.getLengthFieldSize()
         || endianness != updated.getEndianness() || !Objects.equals(initialRequest, updated.getInitialRequest())
@@ -81,6 +90,7 @@ public class StreamProtocolConfig extends StreamProtocolConfigDTO implements Con
     httpHeaders = updated.getHttpHeaders() == null ? new LinkedHashMap<>() : new LinkedHashMap<>(updated.getHttpHeaders());
     httpBody = updated.getHttpBody();
     pollInterval = updated.getPollInterval();
+    topicIdleTimeoutMillis = idleTimeout;
     initialDelay = updated.getInitialDelay();
     responseTimeout = updated.getResponseTimeout();
     webSocketSubprotocol = updated.getWebSocketSubprotocol();
@@ -103,6 +113,7 @@ public class StreamProtocolConfig extends StreamProtocolConfigDTO implements Con
     properties.put("httpHeaders", new ConfigurationProperties(new LinkedHashMap<String, Object>(httpHeaders)));
     properties.put("httpBody", httpBody);
     properties.put("pollInterval", pollInterval);
+    properties.put("topicIdleTimeoutMillis", topicIdleTimeoutMillis);
     properties.put("initialDelay", initialDelay);
     properties.put("responseTimeout", responseTimeout);
     properties.put("webSocketSubprotocol", webSocketSubprotocol);

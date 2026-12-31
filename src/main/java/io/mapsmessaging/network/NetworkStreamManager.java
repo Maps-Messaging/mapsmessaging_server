@@ -19,6 +19,7 @@
 
 package io.mapsmessaging.network;
 
+import io.mapsmessaging.api.Destination;
 import io.mapsmessaging.config.NetworkStreamManagerConfig;
 import io.mapsmessaging.dto.rest.config.network.EndPointConnectionServerConfigDTO;
 import io.mapsmessaging.dto.rest.config.protocol.impl.StreamProtocolConfigDTO;
@@ -27,15 +28,19 @@ import io.mapsmessaging.dto.rest.system.SubSystemStatusDTO;
 import io.mapsmessaging.logging.Logger;
 import io.mapsmessaging.logging.LoggerFactory;
 import io.mapsmessaging.logging.ServerLogMessages;
+import io.mapsmessaging.network.io.Constants;
 import io.mapsmessaging.network.io.EndPointConnectionFactory;
 import io.mapsmessaging.network.io.connection.EndPointConnection;
+import io.mapsmessaging.network.io.connection.StreamEndPointConnection;
 import io.mapsmessaging.network.io.connection.state.State;
 import io.mapsmessaging.network.io.connection.state.StreamEstablishing;
 import io.mapsmessaging.network.io.connection.state.WaitingForPoll;
 import io.mapsmessaging.network.io.connection.state.WaitingForStart;
 import io.mapsmessaging.network.io.impl.SelectorLoadManager;
+import io.mapsmessaging.network.io.impl.noop.NoOpEndPoint;
 import io.mapsmessaging.network.protocol.Protocol;
 import io.mapsmessaging.network.protocol.ProtocolFactory;
+import io.mapsmessaging.network.protocol.impl.local.LocalLoopProtocol;
 import io.mapsmessaging.utilities.Agent;
 import io.mapsmessaging.utilities.service.Service;
 import io.mapsmessaging.utilities.service.ServiceManager;
@@ -45,6 +50,8 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
 import java.util.ServiceLoader;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ThreadLocalRandom;
 
@@ -55,6 +62,10 @@ public class NetworkStreamManager implements Agent, ServiceManager {
   private final NetworkStreamManagerConfig config;
   private final List<EndPointConnectionFactory> factories = new ArrayList<>();
   private final List<EndPointConnection> connections = new CopyOnWriteArrayList<>();
+  private final StreamDestinationManager streamDestinations = new StreamDestinationManager(this::deleteOwnedDestination);
+  private LocalLoopProtocol cleanupProtocol;
+  private boolean cleanupEnabled;
+  private boolean cleanupRunning;
   private boolean initialised;
   private volatile int configurationErrors;
 
@@ -86,14 +97,25 @@ public class NetworkStreamManager implements Agent, ServiceManager {
         if (!(source.getProtocolConfig("stream") instanceof StreamProtocolConfigDTO streamConfig) || streamConfig.getInitialDelay() < -1) {
           throw new IllegalArgumentException("Invalid stream configuration or initialDelay");
         }
+        long idleTimeout = streamConfig.getTopicIdleTimeoutMillis();
+        if (idleTimeout < 0 || (idleTimeout > 0 && (streamConfig.getTopic() == null || !streamConfig.getTopic().contains("{")
+            || streamConfig.getSchemaName() == null || streamConfig.getSchemaName().isBlank()))) {
+          throw new IllegalArgumentException("topicIdleTimeoutMillis requires a schema-based dynamic topic");
+        }
         EndPointURL url = new EndPointURL(StreamSourceAddress.transportUrl(source.getUrl()));
         EndPointConnectionFactory factory = factories.stream()
             .filter(candidate -> candidate.getName().equals(url.getProtocol()))
             .findFirst()
             .orElseThrow(() -> new IllegalArgumentException("No endpoint connection factory for " + url.getProtocol()));
-        EndPointConnection connection = new EndPointConnection(url, source, factory, selectors, null);
+        EndPointConnection connection = idleTimeout > 0 ? new StreamEndPointConnection(url, source, factory, selectors, streamDestinations)
+            : new EndPointConnection(url, source, factory, selectors, null);
         connection.setEstablishingStateFactory(() -> new StreamEstablishing(connection));
         connections.add(connection);
+        if (idleTimeout == 0) {
+          streamDestinations.protectTemplate(streamConfig.getTopic());
+        } else {
+          cleanupEnabled = true;
+        }
       } catch (RuntimeException failure) {
         configurationErrors++;
         logger.log(ServerLogMessages.NETWORK_STREAM_CONFIGURATION_FAILED, failure, source.getName());
@@ -104,6 +126,10 @@ public class NetworkStreamManager implements Agent, ServiceManager {
   @Override
   public synchronized void start() {
     initialise();
+    if (cleanupEnabled) {
+      cleanupRunning = true;
+      streamDestinations.start();
+    }
     for (EndPointConnection connection : connections) {
       StreamProtocolConfigDTO streamConfig = (StreamProtocolConfigDTO) connection.getProperties().getProtocolConfig("stream");
       connection.start(resolveInitialDelay(streamConfig.getInitialDelay()));
@@ -120,6 +146,44 @@ public class NetworkStreamManager implements Agent, ServiceManager {
   @Override
   public synchronized void stop() {
     connections.forEach(EndPointConnection::stop);
+    cleanupRunning = false;
+    streamDestinations.stop();
+    if (cleanupProtocol != null) {
+      try {
+        cleanupProtocol.close();
+      } catch (IOException | RuntimeException failure) {
+        logger.log(ServerLogMessages.NETWORK_STREAM_SESSION_CLOSE_FAILED, failure);
+      } finally {
+        cleanupProtocol = null;
+      }
+    }
+  }
+
+  private synchronized CompletableFuture<Void> deleteOwnedDestination(Destination destination) {
+    if (!cleanupRunning) {
+      return CompletableFuture.failedFuture(new IOException("Stream destination cleanup is stopped"));
+    }
+    try {
+      // Poll sessions are transient. Use one manager-owned session for authorized lifecycle deletion.
+      if (cleanupProtocol == null || cleanupProtocol.getSession().isClosed()) {
+        NoOpEndPoint endpoint = new NoOpEndPoint(Constants.getNextId(), null, List.of());
+        LocalLoopProtocol protocol = new LocalLoopProtocol(endpoint);
+        try {
+          protocol.connect("stream-destination-cleanup-" + UUID.randomUUID(), "anonymous", "");
+          cleanupProtocol = protocol;
+        } catch (IOException | RuntimeException failure) {
+          try {
+            endpoint.close();
+          } catch (IOException | RuntimeException closeFailure) {
+            failure.addSuppressed(closeFailure);
+          }
+          throw failure;
+        }
+      }
+      return cleanupProtocol.getSession().deleteForLifecycle(destination);
+    } catch (IOException | RuntimeException failure) {
+      return CompletableFuture.failedFuture(failure);
+    }
   }
 
   public synchronized void pause() {

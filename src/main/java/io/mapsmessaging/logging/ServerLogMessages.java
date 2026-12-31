@@ -973,6 +973,7 @@ public enum ServerLogMessages implements LogMessage {
   NETWORK_STREAM_MESSAGE_DROPPED(LEVEL.INFO, SERVER_CATEGORY.NETWORK, "Dropped stream message for schema {}"),
   NETWORK_STREAM_MAPPING_FAILED(LEVEL.INFO, SERVER_CATEGORY.NETWORK, "Failed to map stream payload"),
   NETWORK_STREAM_SESSION_CLOSE_FAILED(LEVEL.TRACE, SERVER_CATEGORY.NETWORK, "Failed to close stream session"),
+  NETWORK_STREAM_DESTINATION_DELETE_FAILED(LEVEL.WARN, SERVER_CATEGORY.NETWORK, "Failed to retire idle stream destination {}"),
 
   LAST_LOG_MESSAGE(LEVEL.DEBUG, SERVER_CATEGORY.PROTOCOL, "Last message to make it simpler to add more");
 

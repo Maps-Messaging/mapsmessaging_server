@@ -40,6 +40,7 @@ import io.mapsmessaging.network.io.EndPoint;
 import io.mapsmessaging.network.io.Packet;
 import io.mapsmessaging.network.io.StreamEndPoint;
 import io.mapsmessaging.network.io.connection.EndPointConnection;
+import io.mapsmessaging.network.io.connection.StreamEndPointConnection;
 import io.mapsmessaging.network.io.impl.SelectorTask;
 import io.mapsmessaging.network.protocol.Protocol;
 import io.mapsmessaging.network.protocol.impl.http.HttpStreamClient;
@@ -298,13 +299,17 @@ public class StreamProtocol extends Protocol {
     return mapping;
   }
 
-  private Destination findDynamicDestination(String topic) throws IOException {
+  private CompletableFuture<Destination> resolveDynamicDestination(String topic) throws IOException {
     Session current = session;
     if (current == null) {
       throw new IOException("Stream session unavailable");
     }
+    return current.findDestination(topic, DestinationType.TOPIC);
+  }
+
+  private Destination findDynamicDestination(String topic) throws IOException {
     try {
-      return current.findDestination(topic, DestinationType.TOPIC).get(10, TimeUnit.SECONDS);
+      return resolveDynamicDestination(topic).get(10, TimeUnit.SECONDS);
     } catch (InterruptedException failure) {
       Thread.currentThread().interrupt();
       throw new IOException("Interrupted resolving stream destination", failure);
@@ -357,7 +362,16 @@ public class StreamProtocol extends Protocol {
   }
 
   private void publishPayload(byte[] payload, StreamSchemaMapping mapping, String topic) throws IOException {
-    Destination target = mapping != null && mapping.isDynamic() ? findDynamicDestination(topic) : destination;
+    boolean dynamic = mapping != null && mapping.isDynamic();
+    if (dynamic && config.getTopicIdleTimeoutMillis() > 0 && endPoint.getServer() instanceof StreamEndPointConnection streamConnection) {
+      streamConnection.getStreamDestinations().publish(topic, config.getTopicIdleTimeoutMillis(),
+          () -> resolveDynamicDestination(topic), target -> storePayload(target, payload, mapping));
+    } else {
+      storePayload(dynamic ? findDynamicDestination(topic) : destination, payload, mapping);
+    }
+  }
+
+  private void storePayload(Destination target, byte[] payload, StreamSchemaMapping mapping) throws IOException {
     if (target == null || target.isClosed()) {
       throw new IOException("Stream destination unavailable");
     }

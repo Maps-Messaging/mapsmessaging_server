@@ -23,6 +23,7 @@ import io.mapsmessaging.dto.rest.config.protocol.impl.StreamProtocolConfigDTO;
 import io.mapsmessaging.network.StreamSourceAddress;
 import io.mapsmessaging.network.io.EndPoint;
 import io.mapsmessaging.network.io.Packet;
+import io.mapsmessaging.network.io.connection.StreamEndPointConnection;
 import io.mapsmessaging.network.protocol.Protocol;
 import io.mapsmessaging.network.protocol.ProtocolImplFactory;
 
@@ -46,6 +47,11 @@ public class StreamProtocolFactory extends ProtocolImplFactory {
         || config.getLengthFieldSize() < 1 || config.getLengthFieldSize() > 4 || config.getInitialRequest() == null
         || endPoint.getConfig().getEndPointConfig() == null) {
       throw new IOException("Invalid stream configuration");
+    }
+    long idleTimeout = config.getTopicIdleTimeoutMillis();
+    if (idleTimeout < 0 || (idleTimeout > 0 && (!config.getTopic().contains("{") || config.getSchemaName() == null
+        || config.getSchemaName().isBlank() || !(endPoint.getServer() instanceof StreamEndPointConnection)))) {
+      throw new IOException("topicIdleTimeoutMillis requires a managed schema-based dynamic stream topic");
     }
     String url = endPoint.getConfig().getUrl();
     boolean http = StreamSourceAddress.isHttp(url);
