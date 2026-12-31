@@ -228,7 +228,11 @@ public class DestinationManagerPipeline {
   }
 
   private DestinationImpl deleteInternal(@NonNull @NotNull DestinationImpl destination) {
-    DestinationImpl delete = destinationList.remove(destination.getFullyQualifiedNamespace());
+    String namespace = destination.getFullyQualifiedNamespace();
+    if (destinationList.get(namespace) != destination) {
+      return null;
+    }
+    DestinationImpl delete = destinationList.remove(namespace);
     StoreMessageTask deleteDestinationTask = new ShutdownPhase1Task(delete, destinationManagerListeners, logger);
     Future<Response> response = destination.submit(deleteDestinationTask, TASK_QUEUE_PRIORITY_SIZE - 1);
     long timeout = System.currentTimeMillis() + 10000;

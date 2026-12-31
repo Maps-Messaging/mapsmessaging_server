@@ -19,10 +19,50 @@
 
 package io.mapsmessaging.engine.destination;
 
+import io.mapsmessaging.dto.rest.config.destination.DestinationConfigDTO;
+import io.mapsmessaging.engine.tasks.BooleanResponse;
+import java.util.Map;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
 class DestinationManagerPipelineTest {
+
+  @Test
+  void staleDeletionCannotRemoveReplacement() throws Exception {
+    DestinationManagerPipeline pipeline = new DestinationManagerPipeline(mock(DestinationConfigDTO.class), Map.of(), new DestinationUpdateManager());
+    DestinationImpl original = mock(DestinationImpl.class);
+    DestinationImpl replacement = mock(DestinationImpl.class);
+    when(original.getFullyQualifiedNamespace()).thenReturn("/transient/asset");
+    when(replacement.getFullyQualifiedNamespace()).thenReturn("/transient/asset");
+    pipeline.put(original);
+    pipeline.put(replacement);
+
+    Assertions.assertNull(pipeline.delete(original).get(5, TimeUnit.SECONDS));
+    Assertions.assertSame(replacement, pipeline.find("/transient/asset").get(5, TimeUnit.SECONDS));
+    verify(original, never()).submit(any(Callable.class), anyInt());
+    verify(replacement, never()).submit(any(Callable.class), anyInt());
+  }
+
+  @Test
+  void repeatedDeletionOfAbsentDestinationIsHarmless() throws Exception {
+    DestinationManagerPipeline pipeline = new DestinationManagerPipeline(mock(DestinationConfigDTO.class), Map.of(), new DestinationUpdateManager());
+    DestinationImpl original = mock(DestinationImpl.class);
+    when(original.getFullyQualifiedNamespace()).thenReturn("/transient/asset");
+    when(original.submit(any(Callable.class), anyInt())).thenReturn(CompletableFuture.completedFuture(new BooleanResponse(true)));
+    pipeline.put(original);
+
+    Assertions.assertSame(original, pipeline.delete(original).get(5, TimeUnit.SECONDS));
+    Assertions.assertNull(pipeline.delete(original).get(5, TimeUnit.SECONDS));
+    Assertions.assertNull(pipeline.find("/transient/asset").get(5, TimeUnit.SECONDS));
+    verify(original, times(1)).submit(any(Callable.class), anyInt());
+  }
+
 
   @Test
   void matchesNamespace_requiresTopicLevelBoundary() {
