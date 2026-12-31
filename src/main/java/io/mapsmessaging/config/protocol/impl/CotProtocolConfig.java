@@ -58,6 +58,7 @@ public class CotProtocolConfig extends CotProtocolConfigDTO implements Config {
   private static CotGatewayIdentityDTO readGatewayIdentity(ConfigurationProperties properties) {
     CotGatewayIdentityDTO identity = new CotGatewayIdentityDTO();
     identity.setEnabled(properties.getBooleanProperty("enabled", identity.isEnabled()));
+    identity.setAnnouncementIntervalMillis(properties.getIntProperty("announcementIntervalMillis", identity.getAnnouncementIntervalMillis()));
     identity.setUid(properties.getProperty("uid", identity.getUid()));
     identity.setCallsign(properties.getProperty("callsign", identity.getCallsign()));
     identity.setDevice(properties.getProperty("device", identity.getDevice()));
@@ -71,6 +72,7 @@ public class CotProtocolConfig extends CotProtocolConfigDTO implements Config {
   private static ConfigurationProperties packGatewayIdentity(CotGatewayIdentityDTO identity) {
     ConfigurationProperties properties = new ConfigurationProperties();
     properties.put("enabled", identity.isEnabled());
+    properties.put("announcementIntervalMillis", identity.getAnnouncementIntervalMillis());
     properties.put("uid", identity.getUid());
     properties.put("callsign", identity.getCallsign());
     properties.put("device", identity.getDevice());

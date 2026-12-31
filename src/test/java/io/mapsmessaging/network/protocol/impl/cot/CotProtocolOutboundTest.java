@@ -38,6 +38,7 @@ import io.mapsmessaging.network.io.EndPointStatus;
 import io.mapsmessaging.network.io.Packet;
 import io.mapsmessaging.network.io.Selectable;
 import io.mapsmessaging.utilities.admin.JMXManager;
+import io.mapsmessaging.utilities.threads.SimpleTaskScheduler;
 import java.io.ByteArrayOutputStream;
 import java.nio.channels.SelectionKey;
 import java.nio.charset.StandardCharsets;
@@ -45,6 +46,8 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -213,12 +216,14 @@ class CotProtocolOutboundTest {
     try (Fixture inbound = new Fixture(gatewayConfig(), false)) {
       inbound.selected(SelectionKey.OP_WRITE);
       verify(inbound.endpoint, never()).sendPacket(any());
+      verifyNoInteractions(inbound.scheduler);
     }
     CotProtocolConfigDTO disabled = new CotProtocolConfigDTO();
     disabled.getGatewayIdentity().setEnabled(false);
     try (Fixture outbound = new Fixture(disabled, true)) {
       outbound.selected(SelectionKey.OP_WRITE);
       verify(outbound.endpoint, never()).sendPacket(any());
+      verifyNoInteractions(outbound.scheduler);
     }
   }
 
@@ -238,6 +243,53 @@ class CotProtocolOutboundTest {
       assertTrue(xml.contains("uid=\"MAPS-TAK-GATEWAY\""));
       assertTrue(xml.contains("<contact callsign=\"MAPS-TAK\"/>"));
       assertTrue(xml.contains("<takv device=\"Gateway\" platform=\"MapsMessaging\" os=\"Java\" version=\"" + BuildInfo.getBuildVersion() + "\"/>"));
+    }
+  }
+
+  @Test
+  void gateway_announcements_refresh_on_the_configured_schedule_and_stop_on_close() throws Exception {
+    CotProtocolConfigDTO config = gatewayConfig();
+    config.getGatewayIdentity().setAnnouncementIntervalMillis(5000);
+    try (Fixture fixture = new Fixture(config, true)) {
+      ByteArrayOutputStream wire = new ByteArrayOutputStream();
+      captureWrites(fixture, wire);
+      ArgumentCaptor<Runnable> refresh = ArgumentCaptor.forClass(Runnable.class);
+      verify(fixture.scheduler).scheduleAtFixedRate(refresh.capture(), eq(5000L), eq(5000L), eq(TimeUnit.MILLISECONDS));
+
+      refresh.getValue().run();
+      fixture.selected(SelectionKey.OP_WRITE);
+      String initial = wire.toString(StandardCharsets.UTF_8);
+      assertTrue(initial.contains("uid=\"MAPS-SYD-GATEWAY\""));
+      assertEquals(initial.indexOf("MAPS-SYD-GATEWAY"), initial.lastIndexOf("MAPS-SYD-GATEWAY"), "Do not queue a duplicate while an announcement is outstanding");
+
+      wire.reset();
+      refresh.getValue().run();
+      refresh.getValue().run();
+      fixture.selected(SelectionKey.OP_WRITE);
+      String refreshed = wire.toString(StandardCharsets.UTF_8);
+      assertTrue(refreshed.contains("uid=\"MAPS-SYD-GATEWAY\""));
+      assertTrue(refreshed.contains("<contact callsign=\"MAPS &amp; SYD\"/>"));
+      assertEquals(refreshed.indexOf("MAPS-SYD-GATEWAY"), refreshed.lastIndexOf("MAPS-SYD-GATEWAY"));
+
+      fixture.protocol.close();
+      verify(fixture.announcementFuture).cancel(false);
+      clearInvocations(fixture.endpoint);
+      refresh.getValue().run();
+      fixture.protocol.sendKeepAlive();
+      verify(fixture.endpoint, never()).register(anyInt(), any());
+    }
+  }
+
+  @Test
+  void zero_announcement_interval_preserves_initial_gateway_identification_only() throws Exception {
+    CotProtocolConfigDTO config = gatewayConfig();
+    config.getGatewayIdentity().setAnnouncementIntervalMillis(0);
+    try (Fixture fixture = new Fixture(config, true)) {
+      ByteArrayOutputStream wire = new ByteArrayOutputStream();
+      captureWrites(fixture, wire);
+      fixture.selected(SelectionKey.OP_WRITE);
+      assertTrue(wire.toString(StandardCharsets.UTF_8).contains("uid=\"MAPS-SYD-GATEWAY\""));
+      verifyNoInteractions(fixture.scheduler);
     }
   }
 
@@ -360,6 +412,9 @@ class CotProtocolOutboundTest {
     private final SessionManager manager = mock(SessionManager.class);
     private final Session session = mock(Session.class);
     private final MockedStatic<SessionManager> managerStatic;
+    private final SimpleTaskScheduler scheduler = mock(SimpleTaskScheduler.class);
+    private final ScheduledFuture<?> announcementFuture = mock(ScheduledFuture.class);
+    private final MockedStatic<SimpleTaskScheduler> schedulerStatic;
     private final CotProtocol protocol;
     private final Selectable selector;
 
@@ -380,6 +435,9 @@ class CotProtocolOutboundTest {
       when(manager.create(any(), any())).thenReturn(session);
       managerStatic = mockStatic(SessionManager.class);
       managerStatic.when(SessionManager::getInstance).thenReturn(manager);
+      schedulerStatic = mockStatic(SimpleTaskScheduler.class);
+      schedulerStatic.when(SimpleTaskScheduler::getInstance).thenReturn(scheduler);
+      doReturn(announcementFuture).when(scheduler).scheduleAtFixedRate(any(Runnable.class), anyLong(), anyLong(), eq(TimeUnit.MILLISECONDS));
       protocol = new CotProtocol(endpoint, new Packet(0, false), protocolConfig, outbound);
       ArgumentCaptor<Selectable> callback = ArgumentCaptor.forClass(Selectable.class);
       verify(endpoint).register(eq(SelectionKey.OP_READ), callback.capture());
@@ -401,6 +459,7 @@ class CotProtocolOutboundTest {
       try {
         protocol.close();
       } finally {
+        schedulerStatic.close();
         managerStatic.close();
         JMXManager.setEnableJMX(originalJmx);
       }

@@ -45,6 +45,7 @@ import io.mapsmessaging.network.io.impl.SelectorTask;
 import io.mapsmessaging.network.protocol.Protocol;
 import io.mapsmessaging.selector.operators.ParserExecutor;
 import io.mapsmessaging.utilities.filtering.NamespaceFilters;
+import io.mapsmessaging.utilities.threads.SimpleTaskScheduler;
 import lombok.NonNull;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -60,6 +61,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -83,6 +86,10 @@ public class CotProtocol extends Protocol {
   private final CotStreamCodec streamCodec;
   private final String sessionId;
   private final String controlUid;
+  private final CotGatewayIdentityDTO gatewayIdentity;
+  private final AtomicBoolean announcementQueued = new AtomicBoolean();
+  // Task installation and cancellation are guarded by this connection instance.
+  private Future<?> announcementTask;
   private final AtomicBoolean pingQueued = new AtomicBoolean();
   private final AtomicBoolean closed = new AtomicBoolean();
   private volatile Instant lastPongReceived;
@@ -115,7 +122,8 @@ public class CotProtocol extends Protocol {
       identity = new CotGatewayIdentityDTO();
     }
     byte[] identification = outbound && identity.isEnabled() ? streamCodec.encode(gatewayIdentification(identity, Instant.now())) : null;
-    controlUid = identification == null ? sessionId : identity.getUid();
+    gatewayIdentity = identification == null ? null : identity;
+    controlUid = gatewayIdentity == null ? sessionId : gatewayIdentity.getUid();
     keepAlive = outbound ? ((CotProtocolConfigDTO) protocolConfig).getPingIntervalMillis() : 0;
     createSession();
     logger.log(ServerLogMessages.COT_CONNECTION_CREATED, endPoint.getConfig().getUrl());
@@ -125,7 +133,40 @@ public class CotProtocol extends Protocol {
     selectorTask.register(SelectionKey.OP_READ);
     if (identification != null) {
       // The outbound factory has not returned, so no bridge subscription can queue data ahead of this frame.
-      selectorTask.push(new CotFrame(identification, null, this));
+      announcementQueued.set(true);
+      selectorTask.push(new CotFrame(identification, () -> announcementQueued.set(false), this));
+      try {
+        scheduleGatewayAnnouncements();
+      } catch (RuntimeException e) {
+        closeQuietly();
+        throw new IOException("Unable to schedule CoT gateway announcements", e);
+      }
+    }
+  }
+
+  private synchronized void scheduleGatewayAnnouncements() {
+    int interval = gatewayIdentity.getAnnouncementIntervalMillis();
+    if (!closed.get() && interval > 0) {
+      announcementTask = SimpleTaskScheduler.getInstance().scheduleAtFixedRate(this::announceGateway, interval, interval, TimeUnit.MILLISECONDS);
+    }
+  }
+
+  private void announceGateway() {
+    if (closed.get() || !announcementQueued.compareAndSet(false, true)) {
+      return;
+    }
+    try {
+      sendControlEvent(gatewayIdentification(gatewayIdentity, Instant.now()), () -> announcementQueued.set(false));
+    } catch (RuntimeException e) {
+      announcementQueued.set(false);
+      logger.log(ServerLogMessages.COT_SEND_FAILED, e);
+    }
+  }
+
+  private synchronized void cancelGatewayAnnouncements() {
+    if (announcementTask != null) {
+      announcementTask.cancel(false);
+      announcementTask = null;
     }
   }
 
@@ -271,6 +312,7 @@ public class CotProtocol extends Protocol {
     if (!closed.compareAndSet(false, true)) {
       return;
     }
+    cancelGatewayAnnouncements();
     try {
       if (session != null) {
         SessionManager.getInstance().close(session, false);

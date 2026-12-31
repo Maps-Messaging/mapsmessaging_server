@@ -44,6 +44,7 @@ class CotProtocolConfigTest {
     assertNull(config.getTakTrustStore());
     CotGatewayIdentityDTO identity = config.getGatewayIdentity();
     assertTrue(identity.isEnabled());
+    assertEquals(10_000, identity.getAnnouncementIntervalMillis());
     assertEquals("MAPS-TAK-GATEWAY", identity.getUid());
     assertEquals("MAPS-TAK", identity.getCallsign());
     assertEquals("Gateway", identity.getDevice());
@@ -101,11 +102,13 @@ class CotProtocolConfigTest {
     identity.put("platform", "MapsMessaging");
     identity.put("os", "Java");
     identity.put("version", "4.6.0");
+    identity.put("announcementIntervalMillis", 5000);
     ConfigurationProperties properties = new ConfigurationProperties();
     properties.put("gatewayIdentity", identity);
     CotProtocolConfig config = new CotProtocolConfig(properties);
     assertEquals("MAPS-SYD-GATEWAY", config.getGatewayIdentity().getUid());
     assertEquals("MAPS-SYD", config.getGatewayIdentity().getCallsign());
+    assertEquals(5000, config.getGatewayIdentity().getAnnouncementIntervalMillis());
     assertEquals(config.getGatewayIdentity(), new CotProtocolConfig(config.toConfigurationProperties()).getGatewayIdentity());
     CotProtocolConfig empty = new CotProtocolConfig(new ConfigurationProperties());
     assertTrue(empty.update(config));
@@ -137,6 +140,21 @@ class CotProtocolConfigTest {
     ConfigurationProperties identity = new ConfigurationProperties();
     identity.put("uid", " ");
     properties.put("gatewayIdentity", identity);
+    assertThrows(IllegalArgumentException.class, () -> new CotProtocolConfig(properties));
+  }
+
+  @Test
+  void gateway_announcement_interval_can_disable_refresh_but_must_precede_stale_time() {
+    ConfigurationProperties properties = new ConfigurationProperties();
+    ConfigurationProperties identity = new ConfigurationProperties();
+    properties.put("gatewayIdentity", identity);
+    identity.put("announcementIntervalMillis", 0);
+    CotProtocolConfig initialOnly = new CotProtocolConfig(properties);
+    assertEquals(0, initialOnly.getGatewayIdentity().getAnnouncementIntervalMillis());
+    assertEquals(initialOnly.getGatewayIdentity(), new CotProtocolConfig(initialOnly.toConfigurationProperties()).getGatewayIdentity());
+    identity.put("announcementIntervalMillis", 30_000);
+    assertThrows(IllegalArgumentException.class, () -> new CotProtocolConfig(properties));
+    identity.put("announcementIntervalMillis", -1);
     assertThrows(IllegalArgumentException.class, () -> new CotProtocolConfig(properties));
   }
 
