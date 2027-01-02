@@ -142,6 +142,36 @@ class LoRaConfigurationTest {
     assertEquals(4, config.getDeviceConfigList().getFirst().getLorawan().dataRate());
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {"9.15E8", "'9.15E8'", "915000000"})
+  void readsIntegralRadioValuesAcrossNumericRepresentations(String frequency) {
+    ConfigurationProperties settings = yaml("""
+        data:
+          name: radio
+          provider: RAK_AT
+          mode: P2P
+          serial: {port: simulated}
+          p2p: {frequencyHz: %s, spreadingFactor: 7.0, bandwidthIndex: 0.0, codingRate: 0.0, preambleLength: 8.0, transmitPowerDbm: 14.0}
+        """.formatted(frequency));
+    LoRaDeviceConfigDTO device = new LoRaDeviceManagerConfig(settings).getDeviceConfigList().getFirst();
+    assertEquals(new LoRaDeviceConfigDTO.P2P(915000000L, 7, 0, 0, 8, 14), device.getP2p());
+  }
+
+  @Test
+  void readsDecimalLoRaWanSettingsAndEndpointAddresses() {
+    LoRaDeviceManagerConfig config = new LoRaDeviceManagerConfig(yaml(ABP.replace("bandId: 6", "bandId: 6.0")));
+    assertEquals(6, config.getDeviceConfigList().getFirst().getLorawan().bandId());
+    LoRaEndPointConfig endpoint = new LoRaEndPointConfig(URL, yaml("networkId: 19793.0\nfPort: 10.0"));
+    assertEquals(0x4D51, endpoint.getNetworkId());
+    assertEquals(10, endpoint.getFPort());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", "bandId: ''", "bandId: bad"})
+  void rejectsMissingOrInvalidBandId(String field) {
+    assertThrows(IllegalArgumentException.class, () -> new LoRaDeviceManagerConfig(yaml(ABP.replace("bandId: 6", field))));
+  }
+
   @Test
   void rejectsInvalidPhysicalConfiguration() {
     for (String text : List.of(ABP.replace("FEATHER_AT", "INVALID"), ABP.replace("mode: LORAWAN", "mode: P2P"),

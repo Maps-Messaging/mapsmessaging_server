@@ -89,7 +89,12 @@ public class LoRaDeviceManagerConfig extends LoRaDeviceManagerConfigDTO implemen
 
     if (settings.containsKey("p2p")) {
       ConfigurationProperties radio = section(settings, "p2p");
-      device.setP2p(new P2P(Long.parseLong(required(radio, "frequencyHz")), integer(radio, "spreadingFactor"), integer(radio, "bandwidthIndex"),
+      required(radio, "frequencyHz");
+      long frequencyHz = radio.getLongProperty("frequencyHz", Long.MIN_VALUE);
+      if (frequencyHz == Long.MIN_VALUE) {
+        throw new IllegalArgumentException("Invalid LoRa configuration field frequencyHz");
+      }
+      device.setP2p(new P2P(frequencyHz, integer(radio, "spreadingFactor"), integer(radio, "bandwidthIndex"),
           integer(radio, "codingRate"), integer(radio, "preambleLength"), integer(radio, "transmitPowerDbm")));
     }
     if (settings.containsKey("lorawan")) {
@@ -130,7 +135,12 @@ public class LoRaDeviceManagerConfig extends LoRaDeviceManagerConfigDTO implemen
   }
 
   private static int integer(ConfigurationProperties properties, String key) {
-    return Integer.parseInt(required(properties, key));
+    required(properties, key);
+    int value = properties.getIntProperty(key, Integer.MIN_VALUE);
+    if (value == Integer.MIN_VALUE) {
+      throw new IllegalArgumentException("Invalid LoRa configuration field " + key);
+    }
+    return value;
   }
 
   private static void validateDevices(List<LoRaDeviceConfigDTO> devices) {

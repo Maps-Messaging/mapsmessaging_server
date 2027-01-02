@@ -31,13 +31,13 @@ public class LoRaEndPointConfig extends LoRaEndPointConfigDTO implements Config 
   public LoRaEndPointConfig(String url, ConfigurationProperties properties) {
     validateAddress(url);
     NetworkConfigFactory.unpack(properties, this);
-    String networkId = properties.getProperty("networkId", Integer.toString(DEFAULT_NETWORK_ID)).trim();
+    String networkId = properties.getProperty("networkId", "").trim();
     if (networkId.startsWith("0x") || networkId.startsWith("0X")) {
       setNetworkId(Integer.parseInt(networkId.substring(2), 16));
     } else {
-      setNetworkId(Integer.parseInt(networkId));
+      setNetworkId(properties.get("networkId") == null ? DEFAULT_NETWORK_ID : properties.getIntProperty("networkId", -1));
     }
-    setFPort(Integer.parseInt(properties.getProperty("fPort", "1")));
+    setFPort(properties.get("fPort") == null ? 1 : properties.getIntProperty("fPort", 0));
     setConfirmed(properties.getBooleanProperty("confirmed", false));
   }
 
