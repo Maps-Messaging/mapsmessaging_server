@@ -160,14 +160,7 @@ final class LoRaConnection implements LoRaListener, AutoCloseable {
     LOGGER.log(ServerLogMessages.LORA_MODEM_EVENT, device.getName(), event.getType());
     switch (event.getType()) {
       case DISCONNECTED -> fail("disconnect");
-      case ERROR -> {
-        // The current RAK AT catalog pauses continuous reception before each P2P send.
-        // maps-lora exposes RECEIVE_STOPPED through the fallback ERROR event.
-        boolean transmitPause = mode == WorkMode.P2P && sendsInFlight > 0 && "RECEIVE_STOPPED".equals(event.getDetail());
-        if (!transmitPause) {
-          fail("error");
-        }
-      }
+      case ERROR -> fail("error");
       case MODE_CHANGED, CONNECTED -> {
         if (ready) {
           fail("modem reset");

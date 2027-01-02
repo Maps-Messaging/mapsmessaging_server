@@ -420,6 +420,11 @@ class LoRaRuntimeTest {
     }
     device = new LoRaDevice(config, new DefaultLoRaLinkFactory(), scanner);
     List<String> commands = new CopyOnWriteArrayList<>();
+    Map<String, String> settings = wan ? Map.ofEntries(
+        Map.entry("NWM", "1"), Map.entry("BAND", "6"), Map.entry("MASK", "0002"), Map.entry("CLASS", "A"),
+        Map.entry("ADR", "0"), Map.entry("DR", "0"), Map.entry("NJM", "1"), Map.entry("NJS", "0"),
+        Map.entry("DEVEUI", "0011223344556677"), Map.entry("APPEUI", "1122334455667788"), Map.entry("APPKEY", "00112233445566778899AABBCCDDEEFF"))
+        : Map.of("NWM", "0", "P2P", "915000000:7:0:0:8:14");
     try (PipedInputStream input = new PipedInputStream(); PipedOutputStream modem = new PipedOutputStream(input)) {
       when(port.getInputStream()).thenReturn(input);
       when(port.getOutputStream()).thenReturn(new ByteArrayOutputStream() {
@@ -429,7 +434,10 @@ class LoRaRuntimeTest {
           reset();
           commands.add(command);
           String reply = "OK\r\n";
-          if (command.startsWith("AT+JOIN=")) {
+          if (command.endsWith("=?")) {
+            String setting = command.substring(3, command.length() - 2);
+            reply = "AT+" + setting + "=" + settings.get(setting) + "\r\n" + reply;
+          } else if (command.startsWith("AT+JOIN=")) {
             reply += "+EVT:JOINED\r\n";
           } else if (command.startsWith("AT+PSEND=")) {
             reply += "+EVT:TXP2P DONE\r\n";
@@ -442,7 +450,11 @@ class LoRaRuntimeTest {
       });
       try (LoRaEndPoint endpoint = endpoint(2, 0x4d50)) {
         assertTrue(open.get());
-        assertTrue(commands.contains(wan ? "AT+NWM=1" : "AT+NWM=0"));
+        assertEquals("AT+NWM=?", commands.get(0));
+        assertFalse(commands.contains(wan ? "AT+NWM=1" : "AT+NWM=0"));
+        if (!wan) {
+          assertEquals(List.of("AT+NWM=?", "AT+P2P=?", "AT+PRECV=0", "AT+PRECV=65534"), commands);
+        }
         assertTrue(commands.stream().anyMatch(command -> command.startsWith(wan ? "AT+JOIN=" : "AT+PRECV=65534")));
         String prefix = wan ? "+EVT:RX_1:-90:7:UNICAST:10:" : "+EVT:RXP2P:-90:7:";
         String hex = HexFormat.of().formatHex(new LoRaPacket(0x4d50, 7, 2, data).encode());
@@ -468,6 +480,7 @@ class LoRaRuntimeTest {
           assertEquals(wan ? "READY" : "RECEIVING", device.getStatistics().getState());
           assertEquals(wan ? exchange : 0, device.getStatistics().getAcknowledgements());
         }
+        assertEquals(0, device.getStatistics().getRecoveries());
         verify(port).openPort();
       }
       assertFalse(open.get());
@@ -611,6 +624,18 @@ class LoRaRuntimeTest {
       assertThrows(IOException.class, () -> endpoint.sendPacket(oversized));
       assertEquals(0, oversized.position());
       verify(link).send(any());
+    }
+  }
+
+  @Test
+  void error_during_send_is_fatal_regardless_of_detail() throws IOException {
+    when(link.send(any())).thenAnswer(call -> {
+      listener.get().onState(StateEvent.builder().type(StateEventType.ERROR).workMode(WorkMode.P2P).detail("RECEIVE_STOPPED").build());
+      return CompletableFuture.completedFuture(null);
+    });
+    try (LoRaEndPoint endpoint = endpoint(2, 42)) {
+      endpoint.sendPacket(new Packet(ByteBuffer.wrap(data)));
+      assertEquals("FAILED", device.getStatistics().getState());
     }
   }
 
