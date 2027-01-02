@@ -76,7 +76,9 @@ public class EndPointConfigFactory {
     config.put("selectorTaskWait", server.getSelectorTaskWait());
     config.put("auth", server.getAuthenticationRealm());
     config.put(PROTOCOLS_KEY, packProtocolConfig(server)); // ToDo - Convert to Configuration props
-    if (server.getEndPointConfig() instanceof Config endpointConfig) {
+    if (server.getEndPointConfig() instanceof LoRaEndPointConfig loRaConfig) {
+      config.putAll(loRaConfig.toConfigurationProperties().getMap());
+    } else if (server.getEndPointConfig() instanceof Config endpointConfig) {
       config.put("endPoint", endpointConfig.toConfigurationProperties());
     }
     if(server.getSaslConfig() != null) {
@@ -194,7 +196,10 @@ public class EndPointConfigFactory {
     if (u.startsWith("ssl") || u.startsWith("wss")) {
       return new TlsConfig(properties);
     }
-    if (u.startsWith("udp") || u.startsWith("hmac") || u.startsWith("lora")) {
+    if (u.startsWith("lora://")) {
+      return new LoRaEndPointConfig(url, properties);
+    }
+    if (u.startsWith("udp") || u.startsWith("hmac")) {
       return new UdpConfig(properties);
     }
     if (u.startsWith("dtls")) {
@@ -223,7 +228,6 @@ public class EndPointConfigFactory {
       case "mqtt-sn" -> new MqttSnConfig(config);
       case "coap" -> new CoapConfig(config);
       case "nmea-0183" -> new NmeaConfig(config);
-      case "lora" -> new LoRaProtocolConfig(config);
       case "echo" -> new EchoProtocolConfig(config);
       case "cot" -> new CotProtocolConfig(config);
       case "stream" -> new StreamProtocolConfig(config);

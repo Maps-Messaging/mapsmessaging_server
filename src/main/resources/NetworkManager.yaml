@@ -56,12 +56,6 @@ NetworkManager:
       maxServerKeepAlive: 60
 
       # ---------------------------------------------------------------------------------------------------------
-      # LoRa Gateway specific
-      # ---------------------------------------------------------------------------------------------------------
-      # Maximum Packets per second limit to ensure the radio isn't flooded
-      LoRaMaxTransmissionRate: 20
-
-      # ---------------------------------------------------------------------------------------------------------
       # MQTT-SN specific configuration
       # ---------------------------------------------------------------------------------------------------------
       maxInFlightEvents: 1
@@ -248,9 +242,31 @@ NetworkManager:
         selectorThreadCount: 1
 
 
-      - name: "LoRa device configuration"
-        url: lora://loraDevice1:2/
+      # The URL names the modem and local node (1-254). The default networkId is 0x4D50.
+      - name: "LoRa P2P MQTT-SN"
+        url: lora://loraRadio0:2/
+        networkId: "0x4D50"
+        gatewayId: 1
+        advertiseGateway: true
         protocol: mqtt-sn
         auth: anon
         selectorThreadCount: 1
         registered: "*,2,/sensors/tank2:*,12,/sensors/weather/indoor:*,11,/sensors/weather/outdoor:*,8,/sensors/water/garden:*,9,/sensors/water/house"
+
+      - name: "LoRa P2P MAVLink"
+        url: lora://loraRadio0:3/
+        networkId: "0x4D51"
+        protocol: mavlink
+        auth: usernamePassword
+        selectorThreadCount: 1
+
+      - name: "LoRaWAN MQTT-SN"
+        url: lora://loraRadio1:2/
+        networkId: "0x4D50"
+        protocol: mqtt-sn
+        auth: anon
+        gatewayId: 2
+        advertiseGateway: false
+        fPort: 10
+        confirmed: false
+        selectorThreadCount: 1

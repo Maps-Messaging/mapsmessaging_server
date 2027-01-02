@@ -39,14 +39,10 @@ public class LoRaEndPointConnectionInfoDTO {
       example = "-70",
       minimum = "-200",
       maximum = "0")
-  private long rssi;
-
-  @Schema(
-      title = "Missed Packets",
-      description = "The number of packets that were missed or lost.",
-      example = "3",
-      minimum = "0")
-  private long missedPackets;
+  private Integer rssi;
+  private Integer snrDb;
+  private Integer dataRate;
+  private int networkId;
 
   @Schema(
       title = "Received Packets",
@@ -61,13 +57,6 @@ public class LoRaEndPointConnectionInfoDTO {
       example = "2",
       minimum = "0")
   private int remoteNodeId;
-
-  @Schema(
-      title = "Last Packet ID",
-      description = "The identifier of the last packet received.",
-      example = "1000",
-      minimum = "0")
-  private long lastPacketId;
 
   @Schema(
       title = "Last Read Time",

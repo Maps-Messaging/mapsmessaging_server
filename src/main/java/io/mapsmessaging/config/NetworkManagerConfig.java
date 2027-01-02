@@ -20,23 +20,41 @@
 package io.mapsmessaging.config;
 
 import io.mapsmessaging.config.network.EndPointServerConfig;
+import io.mapsmessaging.config.network.impl.LoRaEndPointConfig;
 import io.mapsmessaging.configuration.ConfigurationProperties;
 import io.mapsmessaging.dto.rest.config.BaseConfigDTO;
 import io.mapsmessaging.dto.rest.config.NetworkManagerConfigDTO;
 import io.mapsmessaging.dto.rest.config.network.EndPointServerConfigDTO;
+import io.mapsmessaging.dto.rest.config.network.impl.LoRaEndPointConfigDTO;
 import io.mapsmessaging.license.FeatureManager;
+import io.mapsmessaging.network.LoRaEndPointURL;
 import io.mapsmessaging.utilities.configuration.ConfigurationManager;
 import lombok.NoArgsConstructor;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Consumer;
 
 @NoArgsConstructor
 public class NetworkManagerConfig extends NetworkManagerConfigDTO implements Config, ConfigManager {
 
-  private NetworkManagerConfig(ConfigurationProperties config) {
+  private transient Consumer<EndPointServerConfigDTO> onLoRaUpdate;
+
+  public void onLoRaUpdate(Consumer<EndPointServerConfigDTO> listener) {
+    onLoRaUpdate = listener;
+  }
+
+  private void notifyLoRa(EndPointServerConfigDTO changed) {
+    if (onLoRaUpdate != null && changed.getEndPointConfig() instanceof LoRaEndPointConfigDTO) {
+      onLoRaUpdate.accept(changed);
+    }
+  }
+
+  NetworkManagerConfig(ConfigurationProperties config) {
     this.preferIpV6Addresses = config.getBooleanProperty("preferIPv6Addresses", preferIpV6Addresses);
     this.scanNetworkChanges = config.getBooleanProperty("scanNetworkChanges", scanNetworkChanges);
     this.scanInterval = config.getIntProperty("scanInterval", scanInterval);
@@ -49,6 +67,23 @@ public class NetworkManagerConfig extends NetworkManagerConfigDTO implements Con
       }
     } else if (obj instanceof ConfigurationProperties configurationProperties) {
       this.endPointServerConfigList.add(new EndPointServerConfig(configurationProperties));
+    }
+    validateLoRaBindings(endPointServerConfigList);
+  }
+
+  private record LoRaBinding(String device, int networkId, int address) {
+  }
+
+  private static void validateLoRaBindings(List<EndPointServerConfigDTO> endpoints) {
+    Set<LoRaBinding> bindings = new HashSet<>();
+    for (EndPointServerConfigDTO endpoint : endpoints) {
+      if (endpoint.getEndPointConfig() instanceof LoRaEndPointConfigDTO config) {
+        LoRaEndPointURL url = LoRaEndPointConfig.validateAddress(endpoint.getUrl());
+        LoRaBinding binding = new LoRaBinding(url.getHost(), config.getNetworkId(), url.getPort());
+        if (!bindings.add(binding)) {
+          throw new IllegalArgumentException("Duplicate LoRa endpoint " + binding);
+        }
+      }
     }
   }
 
@@ -65,6 +100,7 @@ public class NetworkManagerConfig extends NetworkManagerConfigDTO implements Con
     if (!(config instanceof NetworkManagerConfigDTO newConfig)) {
       return false;
     }
+    validateLoRaBindings(newConfig.getEndPointServerConfigList());
     boolean hasChanged = false;
     if (this.preferIpV6Addresses != newConfig.isPreferIpV6Addresses()) {
       this.preferIpV6Addresses = newConfig.isPreferIpV6Addresses();
@@ -90,6 +126,9 @@ public class NetworkManagerConfig extends NetworkManagerConfigDTO implements Con
       }
     }
 
+    if (hasChanged && onLoRaUpdate != null) {
+      endPointServerConfigList.forEach(this::notifyLoRa);
+    }
     return hasChanged;
   }
 
@@ -101,7 +140,17 @@ public class NetworkManagerConfig extends NetworkManagerConfigDTO implements Con
       }
       if(name.equals(endPointServerConfig.getName())
           && endPointServerConfigDTO instanceof EndPointServerConfig matchedEndPointServerConfig) {
-        return (matchedEndPointServerConfig).update(endPointServerConfig);
+        if (endPointServerConfig.getEndPointConfig() instanceof LoRaEndPointConfigDTO next) {
+          EndPointServerConfigDTO candidate = new EndPointServerConfigDTO();
+          candidate.setUrl(matchedEndPointServerConfig.getUrl());
+          candidate.setEndPointConfig(next);
+          validateLoRaBindings(endPointServerConfigList.stream().map(entry -> entry == matchedEndPointServerConfig ? candidate : entry).toList());
+        }
+        boolean changed = matchedEndPointServerConfig.update(endPointServerConfig);
+        if (changed) {
+          notifyLoRa(matchedEndPointServerConfig);
+        }
+        return changed;
       }
     }
     return false;

@@ -21,6 +21,7 @@ package io.mapsmessaging.network;
 
 import io.mapsmessaging.MessageDaemon;
 import io.mapsmessaging.dto.rest.config.network.EndPointServerConfigDTO;
+import io.mapsmessaging.dto.rest.config.network.impl.LoRaEndPointConfigDTO;
 import io.mapsmessaging.logging.Logger;
 import io.mapsmessaging.logging.LoggerFactory;
 import io.mapsmessaging.logging.ServerLogMessages;
@@ -46,6 +47,7 @@ public class EndPointManager implements Closeable, AcceptHandler {
 
   private final Logger logger;
   private final EndPointURL endPointURL;
+  private final String networkSuffix;
   @Getter
   private final String protocols;
   @Getter
@@ -60,10 +62,12 @@ public class EndPointManager implements Closeable, AcceptHandler {
     logger = LoggerFactory.getLogger(NetworkManager.class.getName());
     ThreadContext.put("endpoint", url.toString());
     endPointURL = url;
+    networkSuffix = endPointServerConfig.getEndPointConfig() instanceof LoRaEndPointConfigDTO radio ? "_network_" + radio.getNetworkId() : "";
     protocols = endPointServerConfig.getProtocols();
     endPointServer = null;
     state = STATE.STOPPED;
-    int selectorCount = endPointServerConfig.getEndPointConfig().getSelectorThreadCount();
+    // LoRa dispatches modem callbacks on its own worker and has no selectable channel.
+    int selectorCount = url instanceof LoRaEndPointURL ? 0 : endPointServerConfig.getEndPointConfig().getSelectorThreadCount();
     EndPointManagerJMX bean = null;
     if (managerBean != null) {
       bean = new EndPointManagerJMX(managerBean.getTypePath(), this, endPointServerConfig);
@@ -73,7 +77,7 @@ public class EndPointManager implements Closeable, AcceptHandler {
     endPointServer = factory.instance(endPointURL,selectorLoadManager, this, endPointServerConfig, bean);
     UUID uuid;
     try {
-      uuid = UuidGenerator.getInstance().generate(NamedVersions.SHA1, MessageDaemon.getInstance().getUuid(), url.toString());
+      uuid = UuidGenerator.getInstance().generate(NamedVersions.SHA1, MessageDaemon.getInstance().getUuid(), listenerKey());
     } catch (NoSuchAlgorithmException e) {
       uuid = UuidGenerator.getInstance().generate();
     }
@@ -81,8 +85,12 @@ public class EndPointManager implements Closeable, AcceptHandler {
     ThreadContext.clearAll();
   }
 
+  String listenerKey() {
+    return endPointURL.toString() + networkSuffix;
+  }
+
   public String getName() {
-    return endPointURL.getJMXName();
+    return endPointURL.getJMXName() + networkSuffix;
   }
 
   public void start() throws IOException {

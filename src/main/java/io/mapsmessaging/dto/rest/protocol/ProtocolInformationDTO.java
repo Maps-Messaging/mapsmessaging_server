@@ -34,7 +34,6 @@ import java.util.Map;
 @JsonSubTypes({
     @JsonSubTypes.Type(value = AmqpProtocolInformation.class, name = "amqp"),
     @JsonSubTypes.Type(value = CoapProtocolInformation.class, name = "coap"),
-    @JsonSubTypes.Type(value = LoraProtocolInformation.class, name = "lora"),
     @JsonSubTypes.Type(value = MqttProtocolInformation.class, name = "mqtt"),
     @JsonSubTypes.Type(value = MqttSnProtocolInformation.class, name = "mqtt-sn"),
     @JsonSubTypes.Type(value = MqttV5ProtocolInformation.class, name = "mqttV5"),
@@ -54,7 +53,6 @@ import java.util.Map;
     discriminatorMapping = {
         @DiscriminatorMapping(value = "amqp", schema = AmqpProtocolInformation.class),
         @DiscriminatorMapping(value = "coap", schema = CoapProtocolInformation.class),
-        @DiscriminatorMapping(value = "lora", schema = LoraProtocolInformation.class),
         @DiscriminatorMapping(value = "mqtt", schema = MqttProtocolInformation.class),
         @DiscriminatorMapping(value = "mqtt-sn", schema = MqttSnProtocolInformation.class),
         @DiscriminatorMapping(value = "mqttV5", schema = MqttV5ProtocolInformation.class),
@@ -76,7 +74,7 @@ import java.util.Map;
 public class ProtocolInformationDTO {
 
   @Schema(description = "Type of the protocol", allowableValues = {
-      "amqp", "coap", "lora", "mqtt", "mqtt-sn", "mqttV5", "NMEA-0183", "semtech", "stomp", "rest", "extension", "orbcomm","mavlink", "n2k", "satellite"
+      "amqp", "coap", "mqtt", "mqtt-sn", "mqttV5", "NMEA-0183", "semtech", "stomp", "rest", "extension", "orbcomm","mavlink", "n2k", "satellite"
   })
   protected String type;
 

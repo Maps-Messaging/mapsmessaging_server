@@ -20,78 +20,31 @@
 package io.mapsmessaging.network.io.impl.lora;
 
 import io.mapsmessaging.config.LoRaDeviceManagerConfig;
-import io.mapsmessaging.dto.rest.config.lora.LoRaDeviceConfigDTO;
-import io.mapsmessaging.dto.rest.config.network.impl.LoRaChipConfigDTO;
-import io.mapsmessaging.dto.rest.config.network.impl.LoRaSerialConfigDTO;
-import io.mapsmessaging.dto.rest.config.network.impl.SerialConfigDTO;
-import io.mapsmessaging.logging.Logger;
-import io.mapsmessaging.logging.LoggerFactory;
-import io.mapsmessaging.logging.ServerLogMessages;
 import io.mapsmessaging.network.EndPointURL;
-import io.mapsmessaging.network.io.impl.lora.device.LoRaChipDevice;
-import io.mapsmessaging.network.io.impl.lora.serial.LoRaSerialDevice;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 @SuppressWarnings("java:S6548") // yes it is a singleton
 public class LoRaDeviceManager {
 
   private static class Holder {
-    static final LoRaDeviceManager INSTANCE = new LoRaDeviceManager();
+    static final LoRaDeviceManager INSTANCE = new LoRaDeviceManager(LoRaDeviceManagerConfig.getInstance());
   }
   public static LoRaDeviceManager getInstance() {
     return Holder.INSTANCE;
   }
 
-  //
-  // Some devices can run up to 3 different radio devices, all independent of each other
-  // The thing that makes them unique is the config to use to communicate with them
-  // This list maintains the physical device list that can be reused by multiple EndPoints to
-  // send / receive packets specific to their configured Node ID
-  //
-  private final List<LoRaDevice> physicalDevices = new ArrayList<>();
-  private final AtomicBoolean active = new AtomicBoolean(false);
-  private final LoRaDeviceManagerConfig deviceConfig;
+  private final List<LoRaDevice> physicalDevices;
 
-  private LoRaDeviceManager() {
-    synchronized (physicalDevices) {
-      deviceConfig = LoRaDeviceManagerConfig.getInstance();
-      boolean libLoaded = false;
-      try {
-        System.loadLibrary("LoRaChipDevice");
-        libLoaded = true;
-      } catch (UnsatisfiedLinkError e) {
-        Logger logger = LoggerFactory.getLogger(LoRaDeviceManager.class);
-        logger.log(ServerLogMessages.LORA_DEVICE_LIBRARY_NOT_LOADED, e.getMessage());
+  LoRaDeviceManager(LoRaDeviceManagerConfig config) {
+    physicalDevices = config.getDeviceConfigList().stream().map(LoRaDevice::new).toList();
+    // The device inventory belongs to startup. Only refresh existing names.
+    config.onDeviceUpdate(devices -> {
+      for (LoRaDevice device : physicalDevices) {
+        devices.stream().filter(next -> next.getName().equals(device.getName())).findFirst().ifPresent(device::reconfigure);
       }
-      for (LoRaDeviceConfigDTO config : deviceConfig.getDeviceConfigList()) {
-        LoRaDevice device = null;
-        if(config.getSerialDevice() != null) {
-          LoRaSerialConfigDTO serialDeviceConfig = new LoRaSerialConfigDTO();
-          SerialConfigDTO serialConfigDTO = new SerialConfigDTO();
-          serialConfigDTO.setSerialDevice(config.getSerialDevice());
-          serialDeviceConfig.setSerialConfig(serialConfigDTO);
-          serialDeviceConfig.setName(config.getName());
-          serialDeviceConfig.setPower(config.getPower());
-          serialDeviceConfig.setFrequency(config.getFrequency());
-          device = new LoRaSerialDevice(serialDeviceConfig);
-        }
-        else if(libLoaded && config.getHardware() != null) {
-          LoRaChipConfigDTO chipConfigDTO = new  LoRaChipConfigDTO();
-          chipConfigDTO.setHardware(config.getHardware());
-          chipConfigDTO.setName(config.getName());
-          chipConfigDTO.setPower(config.getPower());
-          chipConfigDTO.setFrequency(config.getFrequency());
-          device = new LoRaChipDevice(chipConfigDTO);
-        }
-        if (device != null) {
-          physicalDevices.add(device);
-        }
-      }
-      active.set(true);
-    }
+    });
   }
 
   public List<LoRaDevice> getDevices() {
@@ -99,17 +52,6 @@ public class LoRaDeviceManager {
   }
 
   public LoRaDevice getDevice(EndPointURL url) {
-    synchronized (physicalDevices) {
-      for (LoRaDevice device : physicalDevices) {
-        if (device.getName().equals(url.getHost())) {
-          return device;
-        }
-      }
-      return null;
-    }
-  }
-
-  public boolean isLoaded() {
-    return active.get();
+    return physicalDevices.stream().filter(device -> device.getName().equals(url.getHost())).findFirst().orElse(null);
   }
 }

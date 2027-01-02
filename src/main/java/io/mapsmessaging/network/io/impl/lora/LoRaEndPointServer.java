@@ -19,116 +19,110 @@
 
 package io.mapsmessaging.network.io.impl.lora;
 
-import com.fazecast.jSerialComm.SerialPort;
 import io.mapsmessaging.dto.rest.config.network.EndPointServerConfigDTO;
-import io.mapsmessaging.dto.rest.config.network.impl.LoRaSerialConfigDTO;
-import io.mapsmessaging.dto.rest.config.network.impl.SerialConfigDTO;
+import io.mapsmessaging.dto.rest.config.network.impl.LoRaEndPointConfigDTO;
 import io.mapsmessaging.logging.Logger;
 import io.mapsmessaging.logging.LoggerFactory;
 import io.mapsmessaging.network.EndPointURL;
-import io.mapsmessaging.network.admin.EndPointManagerJMX;
-import io.mapsmessaging.network.io.AcceptHandler;
 import io.mapsmessaging.network.io.EndPointServer;
-import io.mapsmessaging.network.io.InterfaceInformation;
 import io.mapsmessaging.network.io.Selectable;
 import io.mapsmessaging.network.io.impl.Selector;
-import io.mapsmessaging.network.io.impl.lora.device.LoRaChipDevice;
-import io.mapsmessaging.network.io.impl.lora.serial.LoRaSerialDevice;
-import io.mapsmessaging.network.io.impl.serial.SerialEndPoint;
-import io.mapsmessaging.network.io.impl.serial.management.SerialPortListener;
-import io.mapsmessaging.network.io.impl.serial.management.SerialPortScanner;
-import io.mapsmessaging.network.protocol.ProtocolFactory;
 import io.mapsmessaging.network.protocol.ProtocolImplFactory;
-import io.mapsmessaging.network.protocol.impl.loragateway.LoRaProtocol;
 
 import java.io.IOException;
-import java.net.InetSocketAddress;
-import java.util.concurrent.atomic.AtomicInteger;
+import java.util.List;
 
-public class LoRaEndPointServer extends EndPointServer implements SerialPortListener {
+public final class LoRaEndPointServer extends EndPointServer {
+  private final LoRaDevice device;
+  private final ProtocolImplFactory protocol;
+  private final List<String> parent;
+  private LoRaEndPoint endpoint;
+  private final int networkId;
+  private int fPort;
+  private boolean confirmed;
 
-  private static final AtomicInteger counter = new AtomicInteger(0);
-  private final EndPointManagerJMX managerMBean;
-  private final ProtocolFactory protocolFactory;
-  private final int gatewayId;
-  private LoRaProtocol loRaProtocol = null;
-  private SerialConfigDTO serialConfig = null;
-
-  public LoRaEndPointServer(AcceptHandler accept, EndPointURL url, EndPointServerConfigDTO config, EndPointManagerJMX managerMBean) {
-    super(accept, url, config);
-    protocolFactory = new ProtocolFactory(config.getProtocols());
-    gatewayId = url.getPort();
-    this.managerMBean = managerMBean;
+  LoRaEndPointServer(EndPointURL url, EndPointServerConfigDTO config, LoRaDevice device, ProtocolImplFactory protocol, List<String> parent) {
+    super(null, url, config);
+    this.device = device;
+    this.protocol = protocol;
+    this.parent = parent;
+    LoRaEndPointConfigDTO settings = (LoRaEndPointConfigDTO) config.getEndPointConfig();
+    networkId = settings.getNetworkId();
+    fPort = settings.getFPort();
+    confirmed = settings.isConfirmed();
   }
 
-  @Override
-  public void register() {
-    // There is nothing to be done here
-  }
-
-  @Override
-  public void deregister() {
-    // There is nothing to be done here
-  }
-
-  @Override
-  public void start() throws IOException {
-    ProtocolImplFactory protocolImplFactory = protocolFactory.getBoundedProtocol();
-    LoRaDevice loRaDevice = LoRaDeviceManager.getInstance().getDevice(getUrl());
-    if (loRaDevice instanceof LoRaChipDevice matchedLoRaChipDevice) {
-      LoRaEndPoint endPoint = new LoRaEndPoint(matchedLoRaChipDevice, gatewayId, this, managerMBean);
-      InetSocketAddress socketAddress = (InetSocketAddress) endPoint.getSocketAddress(0xff);
-      InterfaceInformation interfaceInformation = new LoRaInterfaceInformation(endPoint.getDatagramSize(), socketAddress.getAddress());
-      protocolImplFactory.create(endPoint, interfaceInformation);
+  public synchronized void reconfigure(EndPointServerConfigDTO changed) {
+    if (!getConfig().getUrl().equals(changed.getUrl()) || !(changed.getEndPointConfig() instanceof LoRaEndPointConfigDTO settings)
+        || settings.getNetworkId() != networkId) {
+      return;
     }
-    if (loRaDevice instanceof LoRaSerialDevice) {
-      LoRaSerialConfigDTO serialDeviceConfig = (LoRaSerialConfigDTO) loRaDevice.getConfig();
-      serialConfig = serialDeviceConfig.getSerialConfig();
-      String portName = serialConfig.getSerialDevice().getPort();
-      String serialNumber = serialConfig.getSerialDevice().getSerialNo();
-      SerialPort port;
-      if (serialNumber != null && !serialNumber.trim().isEmpty()) {
-        port = SerialPortScanner.getInstance().addBySerial(serialNumber, this);
-      } else {
-        port = SerialPortScanner.getInstance().add(portName, this);
-      }
-      if (port != null) {
-        bind(port);
-      }
+    fPort = settings.getFPort();
+    confirmed = settings.isConfirmed();
+    if (endpoint != null) {
+      endpoint.configureDelivery(fPort, confirmed);
     }
+  }
+
+  @Override
+  public synchronized void start() throws IOException {
+    if (endpoint != null) {
+      return;
+    }
+    LoRaEndPoint next = new LoRaEndPoint(generateID(), this, device, parent, networkId);
+    next.configureDelivery(fPort, confirmed);
+    try {
+      // No IP broadcast address. MQTT-SN's UDP advertiser must not run on a modem.
+      protocol.create(next, new LoRaInterfaceInformation(LoRaPacket.MTU, null));
+      endpoint = next;
+    } catch (IOException | RuntimeException failure) {
+      try {
+        next.close();
+      } catch (IOException cleanup) {
+        failure.addSuppressed(cleanup);
+      }
+      throw failure;
+    }
+  }
+
+  @Override
+  public synchronized void register() {
+    if (endpoint != null) {
+      device.attach(endpoint);
+    }
+  }
+
+  @Override
+  public synchronized void deregister() {
+    if (endpoint != null) {
+      device.detach(endpoint);
+    }
+  }
+
+  @Override
+  public synchronized void close() throws IOException {
+    LoRaEndPoint current = endpoint;
+    endpoint = null;
+    try {
+      if (current != null) {
+        try {
+          current.close();
+        } finally {
+          protocol.closed(current);
+        }
+      }
+    } finally {
+      super.close();
+    }
+  }
+
+  @Override
+  public void selected(Selectable selectable, Selector selector, int selection) {
+    // Serial receive callbacks signal the logical endpoint directly.
   }
 
   @Override
   protected Logger createLogger(String url) {
     return LoggerFactory.getLogger(LoRaEndPointServer.class);
-  }
-
-  @Override
-  public void close() {
-    // There is nothing to be done here
-  }
-
-  @Override
-  public void selected(Selectable selectable, Selector selector, int selection) {
-    // There is nothing to be done here
-  }
-
-  @Override
-  public void bind(SerialPort port) throws IOException {
-    if (loRaProtocol == null) {
-      LoRaDevice loRaDevice = LoRaDeviceManager.getInstance().getDevice(getUrl());
-      SerialEndPoint serialEndPoint = new SerialEndPoint(counter.incrementAndGet(), this, port, serialConfig, managerMBean.getTypePath());
-      loRaProtocol = new LoRaProtocol(serialEndPoint);
-      ((LoRaSerialDevice)loRaDevice).setProtocol(loRaProtocol);
-      activeEndPoints.put((long) loRaProtocol.getAddress(), serialEndPoint);
-    }
-  }
-
-  @Override
-  public void unbind(SerialPort port) throws IOException {
-    if (loRaProtocol != null) {
-      loRaProtocol.getEndPoint().close();
-      loRaProtocol = null;
-    }
   }
 }

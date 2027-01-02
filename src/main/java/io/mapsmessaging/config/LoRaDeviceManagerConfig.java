@@ -24,78 +24,204 @@ import io.mapsmessaging.configuration.ConfigurationProperties;
 import io.mapsmessaging.dto.rest.config.BaseConfigDTO;
 import io.mapsmessaging.dto.rest.config.LoRaDeviceManagerConfigDTO;
 import io.mapsmessaging.dto.rest.config.lora.LoRaDeviceConfigDTO;
-import io.mapsmessaging.dto.rest.config.lora.LoRaHardwareConfigDTO;
+import io.mapsmessaging.dto.rest.config.lora.LoRaDeviceConfigDTO.Abp;
+import io.mapsmessaging.dto.rest.config.lora.LoRaDeviceConfigDTO.LoRaWan;
+import io.mapsmessaging.dto.rest.config.lora.LoRaDeviceConfigDTO.Otaa;
+import io.mapsmessaging.dto.rest.config.lora.LoRaDeviceConfigDTO.P2P;
+import io.mapsmessaging.dto.rest.config.network.SerialDeviceDTO;
 import io.mapsmessaging.license.FeatureManager;
+import io.mapsmessaging.lora.api.JoinMode;
+import io.mapsmessaging.lora.api.LoRaWanClass;
+import io.mapsmessaging.lora.api.WorkMode;
+import io.mapsmessaging.lora.dto.LoRaLinkProviderType;
 import io.mapsmessaging.utilities.configuration.ConfigurationManager;
-import lombok.NoArgsConstructor;
-
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Consumer;
 
-@NoArgsConstructor
 public class LoRaDeviceManagerConfig extends LoRaDeviceManagerConfigDTO implements Config, ConfigManager {
+
+  private transient Consumer<List<LoRaDeviceConfigDTO>> onDeviceUpdate;
+
+  public void onDeviceUpdate(Consumer<List<LoRaDeviceConfigDTO>> listener) {
+    onDeviceUpdate = listener;
+  }
 
   public static LoRaDeviceManagerConfig getInstance() {
     return ConfigurationManager.getInstance().getConfiguration(LoRaDeviceManagerConfig.class);
   }
 
-  private LoRaDeviceManagerConfig(ConfigurationProperties properties) {
+  public LoRaDeviceManagerConfig() {
     deviceConfigList = new ArrayList<>();
-    Object configEntry = properties.get("data");
-    if (configEntry instanceof List) {
-      for (ConfigurationProperties entry : (List<ConfigurationProperties>) configEntry) {
-        parseConfig(entry);
-      }
-    } else if (configEntry instanceof ConfigurationProperties matchedConfigurationProperties) {
-      parseConfig(matchedConfigurationProperties);
-    }
   }
 
-  private void parseConfig(ConfigurationProperties properties) {
-    LoRaDeviceConfigDTO  loRaDeviceConfigDTO = new LoRaDeviceConfigDTO();
-    if (properties.containsKey("device")) {
-      ConfigurationProperties deviceProps  = (ConfigurationProperties) properties.get("device");
-      LoRaHardwareConfigDTO hardwareConfigDTO = new LoRaHardwareConfigDTO();
-      hardwareConfigDTO.setCs(deviceProps.getIntProperty("cs", 0));
-      hardwareConfigDTO.setIrq(deviceProps.getIntProperty("irq", 0));
-      hardwareConfigDTO.setRst(deviceProps.getIntProperty("rst", 0));
-      hardwareConfigDTO.setRadio(deviceProps.getProperty("radio"));
-      hardwareConfigDTO.setCadTimeout(deviceProps.getIntProperty("CADTimeout", 0));
-      loRaDeviceConfigDTO.setHardware(hardwareConfigDTO);
-      deviceConfigList.add(loRaDeviceConfigDTO);
-    } else if (properties.containsKey("serial")) {
-      ConfigurationProperties serialProps = (ConfigurationProperties) properties.get("serial");
-      loRaDeviceConfigDTO.setSerialDevice(SerialDeviceHelper.getSerialDeviceDTO(serialProps));
-      deviceConfigList.add(loRaDeviceConfigDTO);
+  LoRaDeviceManagerConfig(ConfigurationProperties properties) {
+    this();
+    Object data = properties.get("data");
+    if (data == null) {
+      return;
     }
-    loRaDeviceConfigDTO.setPower(properties.getIntProperty("power", 0));
-    loRaDeviceConfigDTO.setFrequency(properties.getIntProperty("frequency", 0));
-    loRaDeviceConfigDTO.setName(properties.getProperty("name"));
+    List<?> entries = data instanceof List<?> list ? list : List.of(data);
+    for (Object entry : entries) {
+      if (!(entry instanceof ConfigurationProperties settings)) {
+        throw new IllegalArgumentException("LoRaDevice.data requires modem settings");
+      }
+      deviceConfigList.add(parseDevice(settings));
+    }
+    validateDevices(deviceConfigList);
+  }
+
+  private static LoRaDeviceConfigDTO parseDevice(ConfigurationProperties settings) {
+    if (settings.containsKey("networkId")) {
+      throw new IllegalArgumentException("Configure networkId on the logical LoRa endpoint in NetworkManager");
+    }
+    LoRaDeviceConfigDTO device = new LoRaDeviceConfigDTO();
+    device.setName(required(settings, "name"));
+    device.setProvider(LoRaLinkProviderType.valueOf(required(settings, "provider")));
+    device.setMode(WorkMode.valueOf(required(settings, "mode")));
+    ConfigurationProperties serial = section(settings, "serial");
+    device.setSerialDevice(SerialDeviceHelper.getSerialDeviceDTO(serial));
+    device.setEchoSuppression(serial.getBooleanProperty("echoSuppression", false));
+
+    if (settings.containsKey("p2p")) {
+      ConfigurationProperties radio = section(settings, "p2p");
+      device.setP2p(new P2P(Long.parseLong(required(radio, "frequencyHz")), integer(radio, "spreadingFactor"), integer(radio, "bandwidthIndex"),
+          integer(radio, "codingRate"), integer(radio, "preambleLength"), integer(radio, "transmitPowerDbm")));
+    }
+    if (settings.containsKey("lorawan")) {
+      device.setLorawan(parseLoRaWan(section(settings, "lorawan")));
+    }
+    return device;
+  }
+
+  private static LoRaWan parseLoRaWan(ConfigurationProperties radio) {
+    JoinMode joinMode = JoinMode.valueOf(required(radio, "joinMode"));
+    Otaa otaa = null;
+    Abp abp = null;
+    if (radio.containsKey("otaa")) {
+      ConfigurationProperties credentials = section(radio, "otaa");
+      otaa = new Otaa(required(credentials, "deviceEui"), required(credentials, "applicationEui"), required(credentials, "applicationKey"));
+    }
+    if (radio.containsKey("abp")) {
+      ConfigurationProperties credentials = section(radio, "abp");
+      abp = new Abp(required(credentials, "deviceAddress"), required(credentials, "networkSessionKey"), required(credentials, "applicationSessionKey"));
+    }
+    return new LoRaWan(integer(radio, "bandId"), radio.getProperty("channelMask"), LoRaWanClass.valueOf(radio.getProperty("deviceClass", "A")),
+        radio.getBooleanProperty("adaptiveDataRate", false), radio.getIntProperty("dataRate", 0), joinMode, radio.getBooleanProperty("joinOnStartup", false), otaa, abp);
+  }
+
+  private static ConfigurationProperties section(ConfigurationProperties properties, String key) {
+    if (properties.get(key) instanceof ConfigurationProperties section) {
+      return section;
+    }
+    throw new IllegalArgumentException("Missing LoRa configuration section " + key);
+  }
+
+  private static String required(ConfigurationProperties properties, String key) {
+    String value = properties.getProperty(key);
+    if (value == null || value.isBlank()) {
+      throw new IllegalArgumentException("Missing LoRa configuration field " + key);
+    }
+    return value;
+  }
+
+  private static int integer(ConfigurationProperties properties, String key) {
+    return Integer.parseInt(required(properties, key));
+  }
+
+  private static void validateDevices(List<LoRaDeviceConfigDTO> devices) {
+    Set<String> names = new HashSet<>();
+    for (LoRaDeviceConfigDTO device : devices) {
+      if (device.getName() == null || device.getName().isBlank() || !names.add(device.getName())) {
+        throw new IllegalArgumentException("LoRa devices require unique names");
+      }
+      SerialDeviceDTO serial = device.getSerialDevice();
+      if (serial == null || ((serial.getPort() == null || serial.getPort().isBlank()) && (serial.getSerialNo() == null || serial.getSerialNo().isBlank()))) {
+        throw new IllegalArgumentException("LoRa serial configuration requires port or serialNo");
+      }
+      LoRaWan wan = device.getLorawan();
+      if (device.getProvider() == null || device.getMode() == null || (device.getMode() == WorkMode.P2P) != (device.getP2p() != null)
+          || (device.getMode() == WorkMode.LORAWAN) != (wan != null)) {
+        throw new IllegalArgumentException("LoRa provider and exactly one radio configuration matching mode are required");
+      }
+      if (wan != null && (wan.joinMode() == null || (wan.joinMode() == JoinMode.OTAA) != (wan.otaa() != null) || (wan.joinMode() == JoinMode.ABP) != (wan.abp() != null))) {
+        throw new IllegalArgumentException("LoRaWAN credentials must match joinMode");
+      }
+    }
   }
 
   @Override
   public boolean update(BaseConfigDTO config) {
-    boolean hasChanged = false;
-    if (config instanceof LoRaDeviceManagerConfigDTO newConfig) {
-      if (this.deviceConfigList.size() != newConfig.getDeviceConfigList().size()) {
-        this.deviceConfigList = newConfig.getDeviceConfigList();
-        hasChanged = true;
-      } else {
-        for (int i = 0; i < this.deviceConfigList.size(); i++) {
-          if (!this.deviceConfigList.get(i).equals(newConfig.getDeviceConfigList().get(i))) {
-            this.deviceConfigList.set(i, newConfig.getDeviceConfigList().get(i));
-            hasChanged = true;
-          }
-        }
-      }
+    if (!(config instanceof LoRaDeviceManagerConfigDTO next) || deviceConfigList.equals(next.getDeviceConfigList())) {
+      return false;
     }
-    return hasChanged;
+    validateDevices(next.getDeviceConfigList());
+    deviceConfigList = new ArrayList<>(next.getDeviceConfigList());
+    if (onDeviceUpdate != null) {
+      onDeviceUpdate.accept(List.copyOf(deviceConfigList));
+    }
+    return true;
   }
 
   @Override
   public ConfigurationProperties toConfigurationProperties() {
-    return new ConfigurationProperties();
+    ConfigurationProperties properties = new ConfigurationProperties();
+    if (!deviceConfigList.isEmpty()) {
+      properties.put("data", deviceConfigList.stream().map(LoRaDeviceManagerConfig::packDevice).toList());
+    }
+    return properties;
+  }
+
+  private static ConfigurationProperties packDevice(LoRaDeviceConfigDTO device) {
+    ConfigurationProperties settings = new ConfigurationProperties();
+    settings.put("name", device.getName());
+    settings.put("provider", device.getProvider().name());
+    settings.put("mode", device.getMode().name());
+    SerialDeviceDTO serial = device.getSerialDevice();
+    ConfigurationProperties port = new ConfigurationProperties();
+    if (serial.getPort() != null) port.put("port", serial.getPort());
+    if (serial.getSerialNo() != null) port.put("serialNo", serial.getSerialNo());
+    port.put("baudRate", serial.getBaudRate());
+    port.put("dataBits", serial.getDataBits());
+    port.put("stopBits", serial.getStopBits());
+    port.put("parity", serial.getParity());
+    port.put("flowControl", serial.getFlowControl());
+    port.put("readTimeOut", serial.getReadTimeOut());
+    port.put("writeTimeOut", serial.getWriteTimeOut());
+    port.put("bufferSize", serial.getBufferSize());
+    port.put("echoSuppression", device.isEchoSuppression());
+    settings.put("serial", port);
+    P2P radio = device.getP2p();
+    if (radio != null) {
+      settings.put("p2p", Map.of("frequencyHz", radio.frequencyHz(), "spreadingFactor", radio.spreadingFactor(), "bandwidthIndex", radio.bandwidthIndex(),
+          "codingRate", radio.codingRate(), "preambleLength", radio.preambleLength(), "transmitPowerDbm", radio.transmitPowerDbm()));
+    } else {
+      settings.put("lorawan", packLoRaWan(device.getLorawan()));
+    }
+    return settings;
+  }
+
+  private static ConfigurationProperties packLoRaWan(LoRaWan wan) {
+    ConfigurationProperties radio = new ConfigurationProperties();
+    radio.put("bandId", wan.bandId());
+    if (wan.channelMask() != null) radio.put("channelMask", wan.channelMask());
+    radio.put("deviceClass", wan.deviceClass().name());
+    radio.put("adaptiveDataRate", wan.adaptiveDataRate());
+    radio.put("dataRate", wan.dataRate());
+    radio.put("joinMode", wan.joinMode().name());
+    radio.put("joinOnStartup", wan.joinOnStartup());
+    if (wan.joinMode() == JoinMode.OTAA) {
+      Otaa otaa = wan.otaa();
+      radio.put("otaa", Map.of("deviceEui", otaa.deviceEui(), "applicationEui", otaa.applicationEui(), "applicationKey", otaa.applicationKey()));
+    } else {
+      Abp abp = wan.abp();
+      radio.put("abp", Map.of("deviceAddress", abp.deviceAddress(), "networkSessionKey", abp.networkSessionKey(), "applicationSessionKey", abp.applicationSessionKey()));
+    }
+    return radio;
   }
 
   @Override

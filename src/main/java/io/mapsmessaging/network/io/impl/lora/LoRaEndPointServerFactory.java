@@ -26,17 +26,25 @@ import io.mapsmessaging.network.io.AcceptHandler;
 import io.mapsmessaging.network.io.EndPointServer;
 import io.mapsmessaging.network.io.EndPointServerFactory;
 import io.mapsmessaging.network.io.impl.SelectorLoadManager;
+import io.mapsmessaging.network.protocol.ProtocolFactory;
+import io.mapsmessaging.network.protocol.ProtocolImplFactory;
+
+import java.io.IOException;
+import java.util.List;
 
 public class LoRaEndPointServerFactory implements EndPointServerFactory {
-
   @Override
-  public EndPointServer instance(
-      EndPointURL url,
-      SelectorLoadManager selector,
-      AcceptHandler acceptHandler,
-      EndPointServerConfigDTO endPointServerConfig,
-      EndPointManagerJMX managerMBean) {
-    return new LoRaEndPointServer(acceptHandler, url, endPointServerConfig, managerMBean);
+  public EndPointServer instance(EndPointURL url, SelectorLoadManager selector, AcceptHandler acceptHandler, EndPointServerConfigDTO config,
+                                 EndPointManagerJMX manager) throws IOException {
+    LoRaDevice device = LoRaDeviceManager.getInstance().getDevice(url);
+    if (device == null) {
+      throw new IOException("Unknown LoRa device " + url.getHost());
+    }
+    ProtocolImplFactory protocol = new ProtocolFactory(config.getProtocols()).getBoundedProtocol();
+    if (protocol == null || !"udp".equalsIgnoreCase(protocol.getTransportType())) {
+      throw new IOException("LoRa requires a single datagram protocol");
+    }
+    return new LoRaEndPointServer(url, config, device, protocol, manager == null ? List.of() : manager.getTypePath());
   }
 
   @Override
@@ -46,12 +54,11 @@ public class LoRaEndPointServerFactory implements EndPointServerFactory {
 
   @Override
   public String getDescription() {
-    return "LoRa End Point Server Factory";
+    return "LoRa serial modem datagram server";
   }
 
   @Override
   public boolean active() {
-    return LoRaDeviceManager.getInstance().isLoaded();
+    return true;
   }
-
 }

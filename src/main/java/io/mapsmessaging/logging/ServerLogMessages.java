@@ -637,32 +637,12 @@ public enum ServerLogMessages implements LogMessage {
   SERIAL_PORT_SCANNER_LOST(LEVEL.WARN, SERVER_CATEGORY.PROTOCOL, "Serial port {} has been disconnected"),
   //</editor-fold>
 
-  //<editor-fold desc="LoRa gateway log messages">
-  LORA_GATEWAY_SUCCESS(LEVEL.DEBUG, SERVER_CATEGORY.PROTOCOL, "Gateway command executed successfully <{}>"),
-  LORA_GATEWAY_FAILURE(LEVEL.DEBUG, SERVER_CATEGORY.PROTOCOL, "Gateway command failed to executed <{}>"),
-  LORA_GATEWAY_PING(LEVEL.DEBUG, SERVER_CATEGORY.PROTOCOL, "Gateway Ping received, Radio state is on = {} "),
-  LORA_GATEWAY_UNEXPECTED(LEVEL.WARN, SERVER_CATEGORY.PROTOCOL, "Unknown command <{}> received from LoRa gateway "),
-  LORA_GATEWAY_EXCEPTION(LEVEL.WARN, SERVER_CATEGORY.PROTOCOL, "Exception raised during the processing of the LoRa Gateway request"),
-  LORA_GATEWAY_EXCEED_RATE(LEVEL.WARN, SERVER_CATEGORY.PROTOCOL, "Exceeded the configured transmission rate of {}"),
-  LORA_GATEWAY_LOG(LEVEL.DEBUG, SERVER_CATEGORY.PROTOCOL, "Gateway Log: {} "),
-  LORA_GATEWAY_FRAMING_ERROR(LEVEL.WARN, SERVER_CATEGORY.PROTOCOL, "Stream Framing error detected {}"),
-  LORA_GATEWAY_INVALID_COMMAND(LEVEL.WARN, SERVER_CATEGORY.PROTOCOL, "Invalid command <{}> received"),
-  //</editor-fold>
-
-  //<editor-fold desc="LoRa Device log messages">
-  LORA_DEVICE_LIBRARY_NOT_LOADED(LEVEL.WARN, SERVER_CATEGORY.NETWORK, "LoRa device library failed to load {}"),
-  LORA_DEVICE_NOT_INITIALISED(LEVEL.WARN, SERVER_CATEGORY.PROTOCOL, "LoRa device for {} on device {} not yet initialised"),
-  LORA_DEVICE_INIT_FAILED(LEVEL.WARN, SERVER_CATEGORY.PROTOCOL, "LoRa device for {} on device {} failed to during initialised"),
-  LORA_DEVICE_REGISTERED(LEVEL.INFO, SERVER_CATEGORY.PROTOCOL, "Registering endPoint {} on {}"),
-  LORA_DEVICE_DRIVER_LOG(LEVEL.INFO, SERVER_CATEGORY.PROTOCOL, "Driver message for {} on {} received, {}"),
-  LORA_DEVICE_READ_THREAD_ERROR(LEVEL.WARN, SERVER_CATEGORY.PROTOCOL, "The LoRa read thread on {} failed"),
-  LORA_DEVICE_RECEIVED_PACKET(LEVEL.WARN, SERVER_CATEGORY.PROTOCOL, "Received LoRa packet destined to {} from {} with signal strength {}, packet size {}, id {}"),
-  LORA_DEVICE_PACKET_READER_EXITED(LEVEL.WARN, SERVER_CATEGORY.PROTOCOL, "Packet Reader thread has exited, no more LoRa packets will be processed"),
-  LORA_DEVICE_IDLE(LEVEL.WARN, SERVER_CATEGORY.PROTOCOL, "Packet Reader is currently idle"),
-  LORA_REGISTER_NETWORK_ACTIVITY(LEVEL.WARN, SERVER_CATEGORY.PROTOCOL, "LoRa device registering network task for {}"),
-  LORA_QUEUED_EVENT(LEVEL.WARN, SERVER_CATEGORY.PROTOCOL, "LoRa message queued, {} outstanding events, has select handler:{} "),
-  LORA_DEVICE_NO_REGISTERED_ENDPOINT(LEVEL.WARN, SERVER_CATEGORY.PROTOCOL, "LoRa Device has no registered end points for {} address"),
-  //</editor-fold>
+  LORA_STATE(LEVEL.INFO, SERVER_CATEGORY.PROTOCOL, "LoRa modem {} changed state to {}"),
+  LORA_MODEM_EVENT(LEVEL.DEBUG, SERVER_CATEGORY.PROTOCOL, "LoRa modem {} reported {}"),
+  LORA_REJECTED(LEVEL.DEBUG, SERVER_CATEGORY.PROTOCOL, "LoRa modem {} rejected datagram ({})"),
+  LORA_RECOVERY(LEVEL.WARN, SERVER_CATEGORY.PROTOCOL, "LoRa modem {} scheduling recovery ({})"),
+  LORA_LINK_FAILURE(LEVEL.WARN, SERVER_CATEGORY.PROTOCOL, "LoRa modem {} failed during {} ({})"),
+  LORA_QUEUE_FULL(LEVEL.WARN, SERVER_CATEGORY.PROTOCOL, "LoRa receive queue full on {}"),
 
   //<editor-fold desc="File operation log messages">
   FILE_RELOAD_PERCENT(LEVEL.TRACE, SERVER_CATEGORY.ENGINE, " File reload currently at {}"),

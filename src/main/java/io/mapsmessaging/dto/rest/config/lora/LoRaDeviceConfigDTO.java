@@ -19,71 +19,62 @@
 
 package io.mapsmessaging.dto.rest.config.lora;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import io.mapsmessaging.dto.rest.config.BaseConfigDTO;
 import io.mapsmessaging.dto.rest.config.network.SerialDeviceDTO;
-import io.swagger.v3.oas.annotations.extensions.Extension;
-import io.swagger.v3.oas.annotations.extensions.ExtensionProperty;
+import io.mapsmessaging.lora.api.JoinMode;
+import io.mapsmessaging.lora.api.LoRaWanClass;
+import io.mapsmessaging.lora.api.WorkMode;
+import io.mapsmessaging.lora.dto.LoRaLinkProviderType;
 import io.swagger.v3.oas.annotations.media.Schema;
 import lombok.Data;
 import lombok.EqualsAndHashCode;
-import lombok.NoArgsConstructor;
+import lombok.ToString;
 
 @Data
-@EqualsAndHashCode(callSuper=false)
-@NoArgsConstructor
-
-@Schema(
-    description = "LoRa Device Configuration DTO",
-    extensions = {
-        @Extension(
-            name = "x-maps-oneOfRequired",
-            properties = {
-                @ExtensionProperty(name = "fields", value = "hardware,serialDevice")
-            }
-        )
-    }
-)
+@EqualsAndHashCode(callSuper = true)
+@Schema(description = "Physical LoRa modem. Select the settings matching the work mode.")
 public class LoRaDeviceConfigDTO extends BaseConfigDTO {
 
-  @Schema(
-      description = "Name of the LoRa device",
-      example = "LoRaNode1",
-      nullable = false,
-      requiredMode = Schema.RequiredMode.REQUIRED
-  )
-  protected String name;
+  @Schema(description = "Unique name referenced by the LoRa endpoint URL", example = "loraRadio0", requiredMode = Schema.RequiredMode.REQUIRED)
+  private String name;
+  @Schema(description = "Serial modem provider", example = "RAK_AT", requiredMode = Schema.RequiredMode.REQUIRED)
+  private LoRaLinkProviderType provider;
+  @Schema(description = "Physical radio work mode", example = "P2P", requiredMode = Schema.RequiredMode.REQUIRED)
+  private WorkMode mode;
+  @Schema(description = "Serial connection selected by serial number or port", requiredMode = Schema.RequiredMode.REQUIRED)
+  private SerialDeviceDTO serialDevice;
+  @Schema(description = "Suppress modem echoes of transmitted commands", example = "true", defaultValue = "false")
+  private boolean echoSuppression;
+  @Schema(description = "Radio parameters for P2P mode")
+  private P2P p2p;
+  @ToString.Exclude
+  @Schema(description = "LoRaWAN provisioning and activation settings")
+  private LoRaWan lorawan;
 
-  @Schema(
-      description = "Power setting for the device",
-      example = "14",
-      defaultValue = "1",
-      minimum = "0",
-      maximum = "16"
-  )
-  protected int power =1;
+  @Schema(name = "LoRaP2PSettings")
+  public record P2P(long frequencyHz, int spreadingFactor, int bandwidthIndex, int codingRate, int preambleLength, int transmitPowerDbm) {
+  }
 
-  @Schema(
-      description = "Operating frequency of the device in MHz",
-      example = "868.0",
-      allowableValues = {"863", "902", "915", "470", "923", "865", "920"},
-      minimum = "863",
-      maximum = "923",
-      requiredMode = Schema.RequiredMode.REQUIRED,
-      nullable = false
-  )
-  protected float frequency;
+  @Schema(name = "LoRaWanSettings")
+  public record LoRaWan(int bandId, String channelMask, LoRaWanClass deviceClass, boolean adaptiveDataRate, int dataRate,
+                        JoinMode joinMode, boolean joinOnStartup, Otaa otaa, Abp abp) {
+  }
 
-  @Schema(
-      description = "LoRa hardware configuration",
-      requiredMode = Schema.RequiredMode.NOT_REQUIRED,
-      nullable = true
-  )
-  protected LoRaHardwareConfigDTO hardware;
+  @Schema(name = "LoRaOtaaSettings")
+  public record Otaa(String deviceEui, String applicationEui, @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String applicationKey) {
+    @Override
+    public String toString() {
+      return "OTAA";
+    }
+  }
 
-  @Schema(
-      description = "Serial device configuration",
-      requiredMode = Schema.RequiredMode.NOT_REQUIRED,
-      nullable = true
-  )
-  protected SerialDeviceDTO serialDevice;
+  @Schema(name = "LoRaAbpSettings")
+  public record Abp(String deviceAddress, @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String networkSessionKey,
+                    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String applicationSessionKey) {
+    @Override
+    public String toString() {
+      return "ABP";
+    }
+  }
 }

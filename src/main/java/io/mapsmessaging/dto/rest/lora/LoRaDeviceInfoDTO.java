@@ -44,10 +44,25 @@ public class LoRaDeviceInfoDTO {
 
   @Schema(
       title = "Radio Type",
-      description = "Type of radio module used by the LoRa device.",
-      example = "SX1276",
+      description = "Serial modem provider configured for the LoRa device.",
+      example = "RAK_AT",
       nullable = false)
   private String radio;
+  private String mode;
+  private String state;
+  private String joinState;
+  private int maxPayloadBytes;
+  private long malformedPackets;
+  private long crcFailures;
+  private long networkMismatches;
+  private long addressRejections;
+  private long portMismatches;
+  private long queueOverflows;
+  private long sendFailures;
+  private long acknowledgements;
+  private long ackTimeouts;
+  private long recoveries;
+  private long joinFailures;
 
   @Schema(
       title = "Bytes Sent",

@@ -47,7 +47,15 @@ public class LoRaEndPointInfoDTO {
       example = "-70",
       minimum = "-200",
       maximum = "0")
-  private int lastRSSI;
+  private Integer lastRSSI;
+  private Integer lastSnrDb;
+  private Integer lastDataRate;
+  private int networkId;
+  private int fPort;
+  private boolean confirmed;
+  private long queueOverflows;
+  private long packetsAccepted;
+  private long packetsSent;
 
   @Schema(
       title = "Incoming Queue Size",

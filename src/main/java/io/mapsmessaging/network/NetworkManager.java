@@ -30,6 +30,7 @@ import io.mapsmessaging.logging.ServerLogMessages;
 import io.mapsmessaging.network.EndPointManager.STATE;
 import io.mapsmessaging.network.admin.NetworkManagerJMX;
 import io.mapsmessaging.network.io.EndPointServerFactory;
+import io.mapsmessaging.network.io.impl.lora.LoRaEndPointServer;
 import io.mapsmessaging.utilities.Agent;
 import io.mapsmessaging.utilities.service.Service;
 import io.mapsmessaging.utilities.service.ServiceManager;
@@ -81,6 +82,7 @@ public class NetworkManager implements ServiceManager, Agent {
   }
 
   public void stop() {
+    config.onLoRaUpdate(null);
     stopAll();
   }
 
@@ -89,6 +91,13 @@ public class NetworkManager implements ServiceManager, Agent {
       EndPointURL endPointURL = EndPointURLFactory.getInstance().create(endPointServerConfig.getUrl());
       initialiseInstance(endPointURL, endPointServerConfig);
     }
+    config.onLoRaUpdate(changed -> {
+      for (EndPointManager manager : getAll()) {
+        if (manager.getEndPointServer() instanceof LoRaEndPointServer radio) {
+          radio.reconfigure(changed);
+        }
+      }
+    });
     startAll();
   }
 
@@ -156,7 +165,7 @@ public class NetworkManager implements ServiceManager, Agent {
         if (endPointServerFactory.active()) {
           try {
             EndPointManager endPointManager = new EndPointManager(endPointURL, endPointServerFactory, endPointServerConfig, bean);
-            endPointManagers.put(endPointURL.toString(), endPointManager);
+            endPointManagers.put(endPointManager.listenerKey(), endPointManager);
           } catch (IOException | RuntimeException iox) {
             logger.log(ServerLogMessages.NETWORK_MANAGER_START_FAILURE, iox, endPointURL.toString());
           }

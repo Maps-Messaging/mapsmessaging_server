@@ -33,7 +33,7 @@ public class NetworkInfoHelper {
   // https://en.wikipedia.org/wiki/User_Datagram_Protocol
   private static final int IPV4_DATAGRAM_HEADER_SIZE = 28;
   private static final int IPV6_DATAGRAM_HEADER_SIZE = 48;
-  private static final int LORA_DATAGRAM_HEADER_SIZE = 4;
+  private static final int LORA_DATAGRAM_OVERHEAD = 6;
 
   public static int getMTU(InterfaceInformation info, int maxSize) throws SocketException {
     int datagramSize = info.getMTU();
@@ -41,7 +41,7 @@ public class NetworkInfoHelper {
       datagramSize = 1500;
     }
     if (info.isLoRa()) {
-      datagramSize = datagramSize - LORA_DATAGRAM_HEADER_SIZE;
+      datagramSize = datagramSize - LORA_DATAGRAM_OVERHEAD;
     } else if (info.isIPV4()) {
       datagramSize = datagramSize - IPV4_DATAGRAM_HEADER_SIZE;
     } else {
