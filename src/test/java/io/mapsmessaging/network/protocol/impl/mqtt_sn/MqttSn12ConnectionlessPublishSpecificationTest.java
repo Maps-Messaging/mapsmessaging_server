@@ -13,6 +13,7 @@ import io.mapsmessaging.network.protocol.transformation.ProtocolMessageTransform
 import io.mapsmessaging.network.protocol.transformation.TransformationManager;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 
 import java.net.InetSocketAddress;
@@ -20,6 +21,7 @@ import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
@@ -32,6 +34,25 @@ class MqttSn12ConnectionlessPublishSpecificationTest {
   private static final String SOURCE = ProtocolRequirement.MQTT_SN_12_SOURCE;
   private static final String V2_SOURCE =
       "https://groups.oasis-open.org/discussion/mqtt-sn-20-draft-pdf-august-2026-uploaded-1";
+
+  @Test
+  @ProtocolRequirement(specification = SPEC, value = "Gateway discovery: SEARCHGW receives a complete GWINFO datagram", source = SOURCE)
+  void gatewayInfoIsReadyToSendToTheRequestingPeer() throws Exception {
+    Fixture fixture = fixture("", List.of());
+    try {
+      Packet search = new Packet(ByteBuffer.wrap(new byte[] {3, MQTT_SNPacket.SEARCHGW, 1}));
+      search.setFromAddress(fixture.address);
+      fixture.manager.processPacket(search);
+
+      ArgumentCaptor<Packet> reply = ArgumentCaptor.forClass(Packet.class);
+      verify(fixture.manager.getEndPoint()).sendPacket(reply.capture());
+      Packet info = reply.getValue();
+      assertEquals(fixture.address, info.getFromAddress());
+      assertEquals(ByteBuffer.wrap(new byte[] {3, MQTT_SNPacket.GWINFO, 1}), info.getRawBuffer());
+    } finally {
+      fixture.manager.close();
+    }
+  }
 
   @Test
   @ProtocolRequirement(specification = SPEC, value = "Section 6.8 QoS -1: connectionless PUBLISH MAY use a predefined topic id", source = SOURCE)

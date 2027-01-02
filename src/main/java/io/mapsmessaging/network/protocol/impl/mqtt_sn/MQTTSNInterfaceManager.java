@@ -615,6 +615,7 @@ public class MQTTSNInterfaceManager implements SelectorCallback {
     GatewayInfo gatewayInfo = new GatewayInfo(gatewayId);
     Packet gwInfo = new Packet(3, false);
     gatewayInfo.packFrame(gwInfo);
+    gwInfo.flip();
     gwInfo.setFromAddress(packet.getFromAddress());
     endPoint.sendPacket(gwInfo);
   }
