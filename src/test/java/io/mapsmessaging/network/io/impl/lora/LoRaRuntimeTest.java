@@ -75,6 +75,8 @@ import com.fazecast.jSerialComm.SerialPort;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
@@ -97,6 +99,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.ServiceLoader;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -332,6 +335,45 @@ class LoRaRuntimeTest {
       assertTrue(messages.contains("LoRa modem radio opened port ttyUSB3 at 115200 baud"));
       assertTrue(messages.contains("LoRa port ttyUSB3 matched endpoint radio-2 (lora://radio:2/, networkId 0x4D50)"));
       assertTrue(messages.contains("LoRa port ttyUSB3 matched endpoint radio-3 (lora://radio:3/, networkId 0x4D51)"));
+    } finally {
+      logger.detachAppender(capture);
+      capture.stop();
+    }
+  }
+
+  private static List<Arguments> modemFailures() {
+    return List.of(
+        Arguments.of(new CompletionException(new IllegalStateException("Missing RAK response for NWM")),
+            "create modem link", "IllegalStateException", "Missing RAK response for NWM"),
+        Arguments.of(new IOException("Modem disconnected during configuration"), "start reception", "IOException", "Modem disconnected during configuration"),
+        Arguments.of(new IOException(new CompletionException(new IllegalStateException("Invalid RAK response for P2P"))),
+            "start reception", "IllegalStateException", "Invalid RAK response for P2P"),
+        Arguments.of(new IOException(), "start reception", "IOException", "No detail"),
+        Arguments.of(new IOException("Invalid RAK response for APPKEY"), "start reception", "IOException", "Invalid RAK response for APPKEY"),
+        Arguments.of(new IOException("Unexpected reply 00112233445566778899AABBCCDDEEFF"), "start reception", "IOException", "Detail withheld"),
+        Arguments.of(new IOException("AT+APPKEY=00112233445566778899AABBCCDDEEFF"), "start reception", "IOException", "Detail withheld"));
+  }
+
+  @ParameterizedTest
+  @MethodSource("modemFailures")
+  void logs_underlying_modem_failure_without_raw_commands(Throwable failure, String operation, String type, String detail) throws IOException {
+    Logger logger = (Logger) org.slf4j.LoggerFactory.getLogger(LoRaDevice.class);
+    ListAppender<ILoggingEvent> capture = new ListAppender<>();
+    capture.start();
+    logger.addAppender(capture);
+    available = null;
+    if (failure instanceof CompletionException completion) {
+      when(factory.create(any(), same(port))).thenThrow(completion);
+    } else {
+      when(link.startReceive(null)).thenReturn(CompletableFuture.failedFuture(failure));
+    }
+    try (LoRaEndPoint endpoint = endpoint(2, 42)) {
+      registration.get().bind(port);
+      awaitState("FAILED");
+      ILoggingEvent logged = capture.list.stream().filter(event -> event.getFormattedMessage().contains("failed during")).findFirst().orElseThrow();
+      assertEquals("LoRa modem radio failed during " + operation + " (" + type + ") " + detail, logged.getFormattedMessage());
+      assertNull(logged.getThrowableProxy());
+      assertFalse(Arrays.deepToString(logged.getArgumentArray()).contains("00112233445566778899AABBCCDDEEFF"));
     } finally {
       logger.detachAppender(capture);
       capture.stop();

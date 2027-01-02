@@ -41,6 +41,7 @@ import java.io.IOException;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
@@ -49,6 +50,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.regex.Pattern;
 import javax.management.ObjectInstance;
 import javax.management.ObjectName;
 
@@ -58,6 +60,7 @@ public class LoRaDevice implements LoRaDeviceMXBean {
   enum JoinState { NOT_APPLICABLE, UNKNOWN, JOINING, JOINED, FAILED }
 
   private static final Logger LOGGER = LoggerFactory.getLogger(LoRaDevice.class);
+  private static final Pattern PRIVATE_DETAIL = Pattern.compile("(?i)AT\\+|\\+EVT:|Unexpected CAPS response:|[\\r\\n]|[0-9a-f]{16}|password|payload[ :=]|key\\s*[:=]");
   private final CopyOnWriteArrayList<LoRaEndPoint> endpoints = new CopyOnWriteArrayList<>();
   private final LoRaLinkFactory factory;
   private final SerialPortScanner scanner;
@@ -325,10 +328,16 @@ public class LoRaDevice implements LoRaDeviceMXBean {
 
   private void logFailure(String action, Throwable failure) {
     Throwable cause = failure;
-    while (cause.getCause() != null && (cause instanceof IOException || cause instanceof ExecutionException)) {
+    while (cause.getCause() != null && (cause instanceof IOException || cause instanceof ExecutionException || cause instanceof CompletionException)) {
       cause = cause.getCause();
     }
-    LOGGER.log(ServerLogMessages.LORA_LINK_FAILURE, getName(), action, cause.getClass().getSimpleName());
+    String detail = cause.getMessage();
+    if (detail == null || detail.isBlank()) {
+      detail = "No detail";
+    } else if (PRIVATE_DETAIL.matcher(detail).find()) {
+      detail = "Detail withheld";
+    }
+    LOGGER.log(ServerLogMessages.LORA_LINK_FAILURE, getName(), action, cause.getClass().getSimpleName(), detail);
   }
 
   private void connect(SerialPort found) throws IOException {

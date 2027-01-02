@@ -645,7 +645,7 @@ public enum ServerLogMessages implements LogMessage {
   LORA_MODEM_EVENT(LEVEL.DEBUG, SERVER_CATEGORY.PROTOCOL, "LoRa modem {} reported {}"),
   LORA_REJECTED(LEVEL.DEBUG, SERVER_CATEGORY.PROTOCOL, "LoRa modem {} rejected datagram ({})"),
   LORA_RECOVERY(LEVEL.WARN, SERVER_CATEGORY.PROTOCOL, "LoRa modem {} scheduling recovery ({})"),
-  LORA_LINK_FAILURE(LEVEL.WARN, SERVER_CATEGORY.PROTOCOL, "LoRa modem {} failed during {} ({})"),
+  LORA_LINK_FAILURE(LEVEL.WARN, SERVER_CATEGORY.PROTOCOL, "LoRa modem {} failed during {} ({}) {}"),
   LORA_REST_FAILURE(LEVEL.WARN, SERVER_CATEGORY.PROTOCOL, "LoRa REST operation {} failed ({})"),
   LORA_QUEUE_FULL(LEVEL.WARN, SERVER_CATEGORY.PROTOCOL, "LoRa receive queue full on {}"),
 
