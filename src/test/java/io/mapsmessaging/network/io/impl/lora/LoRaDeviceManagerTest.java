@@ -33,7 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 class LoRaDeviceManagerTest {
 
   @Test
-  void logicalEndpointsShareTheConfiguredPhysicalModem() {
+  void logical_endpoints_share_the_configured_physical_modem() {
     LoRaDeviceConfigDTO radio = new LoRaDeviceConfigDTO();
     radio.setName("radio");
     radio.setProvider(LoRaLinkProviderType.RAK_AT);

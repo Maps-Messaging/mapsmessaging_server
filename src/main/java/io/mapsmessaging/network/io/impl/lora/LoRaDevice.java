@@ -19,44 +19,38 @@
 
 package io.mapsmessaging.network.io.impl.lora;
 
-import com.fazecast.jSerialComm.SerialPort;
 import io.mapsmessaging.config.LoRaModemConfig;
 import io.mapsmessaging.dto.rest.config.lora.LoRaDeviceConfigDTO;
-import io.mapsmessaging.dto.rest.config.network.SerialDeviceDTO;
 import io.mapsmessaging.dto.rest.lora.LoRaDeviceInfoDTO;
 import io.mapsmessaging.logging.Logger;
-import io.mapsmessaging.lora.api.Capabilities;
 import io.mapsmessaging.logging.LoggerFactory;
 import io.mapsmessaging.logging.ServerLogMessages;
 import io.mapsmessaging.lora.DefaultLoRaLinkFactory;
 import io.mapsmessaging.lora.LoRaLinkFactory;
+import io.mapsmessaging.lora.api.Capabilities;
 import io.mapsmessaging.lora.api.LoRaLink;
-import io.mapsmessaging.lora.api.LoRaListener;
 import io.mapsmessaging.lora.api.ReceiveEvent;
-import io.mapsmessaging.lora.api.SendRequest;
-import io.mapsmessaging.lora.api.StateEvent;
-import io.mapsmessaging.lora.api.StateEventType;
 import io.mapsmessaging.lora.api.WorkMode;
 import io.mapsmessaging.network.io.impl.serial.SerialEndPoint;
 import io.mapsmessaging.network.io.impl.serial.management.SerialPortScanner;
 import io.mapsmessaging.utilities.admin.JMXManager;
+import com.fazecast.jSerialComm.SerialPort;
 import lombok.Getter;
-
-import javax.management.ObjectInstance;
-import javax.management.ObjectName;
 
 import java.io.IOException;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
-import java.util.function.Supplier;
+import javax.management.ObjectInstance;
+import javax.management.ObjectName;
 
 /** One server-owned serial port and modem shared by all logical bindings on this radio. */
 public class LoRaDevice implements LoRaDeviceMXBean {
@@ -66,12 +60,16 @@ public class LoRaDevice implements LoRaDeviceMXBean {
   private static final Logger LOGGER = LoggerFactory.getLogger(LoRaDevice.class);
   private final CopyOnWriteArrayList<LoRaEndPoint> endpoints = new CopyOnWriteArrayList<>();
   private final LoRaLinkFactory factory;
-  private final Supplier<SerialPort> lookup;
+  private final SerialPortScanner scanner;
+  private LoRaPortRegistration registration;
+  private SerialPort boundPort;
+  private String operation;
+  // The worker holds this lock during modem operations. Shutdown interrupts it before waiting for cleanup.
   private final Object lifecycle = new Object();
-  private ScheduledExecutorService monitor;
+  private ScheduledExecutorService worker;
   private ObjectInstance mbean;
-  private SerialPort port;
-  private volatile Connection connection;
+  private SerialPort ownedPort;
+  private volatile LoRaConnection connection;
 
   private volatile State state = State.DISCONNECTED;
   private volatile JoinState joinState = JoinState.NOT_APPLICABLE;
@@ -100,30 +98,21 @@ public class LoRaDevice implements LoRaDeviceMXBean {
   private volatile LoRaDeviceConfigDTO config;
 
   LoRaDevice(LoRaDeviceConfigDTO config) {
-    this(config, new DefaultLoRaLinkFactory(), null);
+    this(config, new DefaultLoRaLinkFactory(), SerialPortScanner.getInstance());
   }
 
-  LoRaDevice(LoRaDeviceConfigDTO config, LoRaLinkFactory factory, Supplier<SerialPort> lookup) {
+  LoRaDevice(LoRaDeviceConfigDTO config, LoRaLinkFactory factory, SerialPortScanner scanner) {
     this.config = config;
     this.factory = factory;
-    this.lookup = lookup == null ? () -> findPort(this.config.getSerialDevice()) : lookup;
+    this.scanner = scanner;
     resetJoinState();
-  }
-
-  private static SerialPort findPort(SerialDeviceDTO serial) {
-    SerialPortScanner scanner = SerialPortScanner.getInstance();
-    if (serial.getSerialNo() != null && !serial.getSerialNo().isBlank()) {
-      return scanner.allocatePortBySerial(serial.getSerialNo());
-    }
-    String name = serial.getPort();
-    return scanner.allocatePort(name.substring(name.lastIndexOf('/') + 1));
   }
 
   private void resetJoinState() {
     joinState = config.getMode() == WorkMode.LORAWAN ? JoinState.UNKNOWN : JoinState.NOT_APPLICABLE;
   }
 
-  private void transition(State next) {
+  void transition(State next) {
     if (state != next) {
       State previous = state;
       state = next;
@@ -162,8 +151,8 @@ public class LoRaDevice implements LoRaDeviceMXBean {
   }
 
   int maxPayload() {
-    Connection current = connection;
-    return (current == null ? LoRaPacket.MTU : current.mtu) - LoRaPacket.OVERHEAD;
+    LoRaConnection current = connection;
+    return (current == null ? LoRaPacket.MTU : current.getMtu()) - LoRaPacket.OVERHEAD;
   }
 
   public String getName() {
@@ -178,23 +167,61 @@ public class LoRaDevice implements LoRaDeviceMXBean {
     if (!getName().equals(next.getName()) || config.equals(next)) {
       return;
     }
-    if (monitor != null) {
-      monitor.shutdownNow();
-    }
-    synchronized (lifecycle) {
-      disconnect();
-      config = next;
-      resetJoinState();
-      transition(State.DISCONNECTED);
-    }
+    stopListening();
+    config = next;
+    resetJoinState();
     if (!endpoints.isEmpty()) {
-      startMonitor();
+      listen();
     }
   }
 
-  private void startMonitor() {
-    monitor = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().name("lora-" + getName()).factory());
-    monitor.scheduleWithFixedDelay(this::refresh, 0, 5, TimeUnit.SECONDS);
+  private void listen() {
+    registration = new LoRaPortRegistration(this, config.getSerialDevice());
+    registration.register(scanner);
+  }
+
+  private void stopListening() {
+    if (registration != null) {
+      registration.unregister(scanner);
+      registration = null;
+      stopWorker();
+    }
+  }
+
+  synchronized void bind(LoRaPortRegistration source, SerialPort available) {
+    if (registration != source || available == boundPort) {
+      return;
+    }
+    stopWorker();
+    boundPort = available;
+    LOGGER.log(ServerLogMessages.LORA_PORT_FOUND, getName(), available.getSystemPortName(), available.getSerialNumber());
+    endpoints.forEach(this::logMatch);
+    // Provisioning and joining may block. Never run them on the shared scanner thread.
+    worker = Executors.newSingleThreadScheduledExecutor(Thread.ofVirtual().name("lora-" + getName()).factory());
+    worker.execute(() -> openModem(true));
+  }
+
+  private void logMatch(LoRaEndPoint endpoint) {
+    String networkId = String.format(Locale.ROOT, "0x%04X", endpoint.networkId());
+    LOGGER.log(ServerLogMessages.LORA_ENDPOINT_MATCH, boundPort.getSystemPortName(), endpoint.getConfig().getName(), getName(), endpoint.node(), networkId);
+  }
+
+  synchronized void unbind(LoRaPortRegistration source, SerialPort removed) {
+    if (source == registration && removed == boundPort) {
+      stopWorker();
+    }
+  }
+
+  private void stopWorker() {
+    if (worker != null) {
+      worker.shutdownNow();
+      synchronized (lifecycle) {
+        disconnect();
+        boundPort = null;
+        worker = null;
+        transition(State.DISCONNECTED);
+      }
+    }
   }
 
   synchronized void attach(LoRaEndPoint endpoint) {
@@ -202,9 +229,11 @@ public class LoRaDevice implements LoRaDeviceMXBean {
       return;
     }
     endpoint.registerManagement();
-    if (monitor == null) {
+    if (registration == null) {
       mbean = JMXManager.getInstance().register(this, List.of("loRaDevice=" + ObjectName.quote(getName())));
-      startMonitor();
+      listen();
+    } else if (boundPort != null) {
+      logMatch(endpoint);
     }
   }
 
@@ -216,142 +245,163 @@ public class LoRaDevice implements LoRaDeviceMXBean {
     if (endpoints.isEmpty()) {
       JMXManager.getInstance().unregister(mbean);
       mbean = null;
-      monitor.shutdownNow();
-      monitor = null;
-      synchronized (lifecycle) {
-        disconnect();
-        transition(State.DISCONNECTED);
-      }
+      stopListening();
     }
   }
 
   /** Serialise explicit joins with initialisation, retries and port removal. */
   @Override
   public synchronized boolean requestJoin() {
-    Connection current = connection;
-    if (monitor == null || config.getMode() != WorkMode.LORAWAN || current == null || !current.ready || current.disconnected) {
+    LoRaConnection current = connection;
+    if (worker == null || config.getMode() != WorkMode.LORAWAN || current == null || !current.beginJoin()) {
       return false;
     }
-    current.ready = false;
-    joinState = JoinState.JOINING;
-    transition(State.JOINING);
-    monitor.execute(() -> {
+    worker.execute(() -> {
       synchronized (lifecycle) {
-        if (connection != current || current.disconnected || endpoints.isEmpty()) {
+        if (connection != current || current.isDisconnected() || endpoints.isEmpty()) {
           return;
         }
         try {
           current.join();
-          current.ready = true;
+          current.activate();
         } catch (IOException | RuntimeException failure) {
-          LOGGER.log(ServerLogMessages.LORA_LINK_FAILURE, getName(), "join", failure.getClass().getSimpleName());
+          logFailure("join", failure);
         }
       }
     });
     return true;
   }
 
-  // Use the scanner's existing inventory. A missing or unplugged modem can return on a different port.
-  void refresh() {
+  private void openModem(boolean initialAttempt) {
     synchronized (lifecycle) {
-      refreshPort();
-    }
-  }
-
-  private void refreshPort() {
-    if (endpoints.isEmpty() || Thread.currentThread().isInterrupted()) {
-      return;
-    }
-    try {
-      SerialPort found = lookup.get();
-      if (port == found && connection != null && !connection.disconnected && port.isOpen()) {
+      if (Thread.currentThread().isInterrupted() || boundPort == null) {
         return;
       }
       disconnect();
-      if (found == null) {
-        transition(State.DISCONNECTED);
-      } else {
-        transition(State.CONNECTING);
-        connect(found);
+      transition(State.CONNECTING);
+      try {
+        connect(boundPort);
         if (connectedBefore) {
           recoveries.increment();
         }
         connectedBefore = true;
+      } catch (IOException | RuntimeException failure) {
+        if (!Thread.currentThread().isInterrupted()) {
+          logFailure(operation, failure);
+        }
+        boolean retry = initialAttempt && ownedPort != null && !worker.isShutdown();
+        disconnect();
+        transition(State.FAILED);
+        if (retry) {
+          scheduleRecovery(null);
+        }
       }
-    } catch (IOException | RuntimeException failure) {
-      if (!Thread.currentThread().isInterrupted()) {
-        LOGGER.log(ServerLogMessages.LORA_LINK_FAILURE, getName(), "connect", failure.getClass().getSimpleName());
-      }
-      disconnect();
-      transition(State.FAILED);
     }
   }
 
+  // Modem errors can occur while the same USB port is still present.
+  void recover(LoRaConnection failed, String reason) {
+    if (connection != failed || worker.isShutdown()) {
+      return;
+    }
+    transition(State.FAILED);
+    LOGGER.log(ServerLogMessages.LORA_RECOVERY, getName(), reason);
+    scheduleRecovery(failed);
+  }
+
+  private void scheduleRecovery(LoRaConnection failed) {
+    try {
+      worker.schedule(() -> {
+        if (connection == failed) {
+          openModem(false);
+        }
+      }, 5, TimeUnit.SECONDS);
+    } catch (RejectedExecutionException closing) {
+      if (!worker.isShutdown()) {
+        throw closing;
+      }
+    }
+  }
+
+  private void logFailure(String action, Throwable failure) {
+    Throwable cause = failure;
+    while (cause.getCause() != null && (cause instanceof IOException || cause instanceof ExecutionException)) {
+      cause = cause.getCause();
+    }
+    LOGGER.log(ServerLogMessages.LORA_LINK_FAILURE, getName(), action, cause.getClass().getSimpleName());
+  }
+
   private void connect(SerialPort found) throws IOException {
+    operation = "check port ownership";
     synchronized (found) {
       if (found.isOpen()) {
         throw new IOException("Serial port already in use");
       }
+      operation = "configure serial port";
       SerialEndPoint.configure(found, config.getSerialDevice());
+      operation = "open serial port";
       if (!found.openPort()) {
         throw new IOException("Cannot open LoRa serial port");
       }
-      port = found;
+      ownedPort = found;
     }
+    LOGGER.log(ServerLogMessages.LORA_PORT_BOUND, getName(), found.getSystemPortName(), config.getSerialDevice().getBaudRate());
     resetJoinState();
-    Connection next = new Connection(factory.create(LoRaModemConfig.linkRequest(config), found));
+    operation = "create modem link";
+    LoRaLink link = factory.create(LoRaModemConfig.linkRequest(config), found);
+    LoRaConnection next = new LoRaConnection(this, link, config.getMode());
     connection = next;
-    next.link.addListener(next);
+    link.addListener(next);
     transition(State.CONFIGURING);
-    Capabilities capabilities = await(next.link.getCapabilities());
+    operation = "read capabilities";
+    Capabilities capabilities = await(link.getCapabilities());
     Integer limit = capabilities.getMaxPayloadBytes();
     if (limit != null) {
       if (limit <= LoRaPacket.OVERHEAD) {
         throw new IOException("LoRa modem cannot carry a MAPS datagram");
       }
-      next.mtu = Math.min(limit, LoRaPacket.MTU);
+      next.setMtu(Math.min(limit, LoRaPacket.MTU));
     }
     if (config.getMode() == WorkMode.P2P) {
-      await(next.link.configureP2P(LoRaModemConfig.p2p(config.getP2p())));
-      await(next.link.startReceive(null)); // continuous receive
+      operation = "configure P2P";
+      await(link.configureP2P(LoRaModemConfig.p2p(config.getP2p())));
+      operation = "start reception";
+      await(link.startReceive(null)); // continuous receive
     } else {
-      await(next.link.configureLoRaWan(LoRaModemConfig.loRaWan(config.getLorawan())));
+      operation = "configure LoRaWAN";
+      await(link.configureLoRaWan(LoRaModemConfig.loRaWan(config.getLorawan())));
       if (config.getLorawan().joinOnStartup()) {
+        operation = "join LoRaWAN";
         next.join();
       }
     }
-    if (next.disconnected) {
-      throw new IOException("Modem disconnected during configuration");
-    }
-    next.ready = true;
-    transition(config.getMode() == WorkMode.P2P ? State.RECEIVING : State.READY);
+    next.activate();
   }
 
   private void disconnect() {
-    Connection previous = connection;
+    LoRaConnection previous = connection;
+    if (previous != null) {
+      previous.retire();
+    }
     connection = null;
     if (joinState != JoinState.FAILED) {
       resetJoinState();
     }
     try {
       if (previous != null) {
-        try {
-          previous.link.removeListener(previous);
-        } finally {
-          previous.link.close();
-        }
+        previous.close();
       }
     } catch (RuntimeException failure) {
-      LOGGER.log(ServerLogMessages.LORA_LINK_FAILURE, getName(), "close", failure.getClass().getSimpleName());
+      logFailure("close", failure);
     } finally {
-      if (port != null) {
-        port.closePort();
-        port = null;
+      if (ownedPort != null) {
+        ownedPort.closePort();
+        ownedPort = null;
       }
     }
   }
 
-  private static <T> T await(CompletableFuture<T> operation) throws IOException {
+  static <T> T await(CompletableFuture<T> operation) throws IOException {
     try {
       return operation.get(120, TimeUnit.SECONDS);
     } catch (InterruptedException failure) {
@@ -363,24 +413,21 @@ public class LoRaDevice implements LoRaDeviceMXBean {
   }
 
   void send(LoRaEndPoint endpoint, LoRaPacket packet, int fPort, boolean confirmed) throws IOException {
-    Connection current = connection;
-    if (!endpoints.contains(endpoint) || current == null || !current.ready || current.disconnected) {
+    LoRaConnection current = connection;
+    if (!endpoints.contains(endpoint) || current == null || !current.isReady()) {
       throw new IOException("LoRa modem unavailable");
     }
     byte[] bytes = packet.encode();
-    if (bytes.length > current.mtu) {
+    if (bytes.length > current.getMtu()) {
       throw new IOException("LoRa datagram exceeds modem capacity");
     }
-    boolean wan = config.getMode() == WorkMode.LORAWAN;
-    SendRequest request = SendRequest.builder().payload(bytes).workMode(config.getMode()).port(wan ? fPort : null).confirmed(wan && confirmed).build();
-    current.sendsInFlight.incrementAndGet();
     try {
-      await(current.link.send(request));
+      current.send(bytes, fPort, confirmed);
       packetsSent.increment();
       bytesSent.add(bytes.length);
     } catch (IOException | RuntimeException failure) {
       sendFailures.increment();
-      LOGGER.log(ServerLogMessages.LORA_LINK_FAILURE, getName(), "send", failure.getClass().getSimpleName());
+      logFailure("send", failure);
       for (Throwable cause = failure; cause != null; cause = cause.getCause()) {
         if (cause instanceof TimeoutException || cause instanceof IllegalStateException || (cause != failure && cause instanceof IOException)) {
           current.fail("send");
@@ -388,162 +435,83 @@ public class LoRaDevice implements LoRaDeviceMXBean {
         }
       }
       throw failure;
-    } finally {
-      current.finishSend();
     }
   }
 
-  private final class Connection implements LoRaListener {
-    private final LoRaLink link;
-    private final AtomicInteger sendsInFlight = new AtomicInteger();
-    private volatile int mtu = LoRaPacket.MTU;
-    private volatile boolean ready;
-    private volatile boolean disconnected;
+  void queueOverflow() {
+    queueOverflows.increment();
+  }
 
-    Connection(LoRaLink link) {
-      this.link = link;
+  void recordAck(boolean received) {
+    if (received) {
+      acknowledgements.increment();
+    } else {
+      ackTimeouts.increment();
     }
-
-    private synchronized void finishSend() {
-      // Some firmware completes the send command without a separate TRANSMIT_DONE.
-      if (sendsInFlight.decrementAndGet() == 0 && connection == this && !disconnected && state == State.TRANSMITTING) {
-        transition(config.getMode() == WorkMode.P2P ? State.RECEIVING : State.READY);
-      }
+    if (state == State.TRANSMITTING) {
+      transition(State.READY);
     }
+  }
 
-    private synchronized void fail(String reason) {
-      if (connection == this && !disconnected) {
-        disconnected = true;
-        transition(State.FAILED);
-        LOGGER.log(ServerLogMessages.LORA_RECOVERY, getName(), reason);
-      }
+  void updateJoin(JoinState next) {
+    if (next == JoinState.FAILED && joinState != next) {
+      joinFailures.increment();
     }
-
-    private void join() throws IOException {
-      joinState = JoinState.JOINING;
+    joinState = next;
+    if (next == JoinState.JOINING) {
       transition(State.JOINING);
-      try {
-        await(link.join());
-        if (joinState == JoinState.FAILED || disconnected) {
-          throw new IOException("LoRaWAN join failed");
-        }
-        joinState = JoinState.JOINED;
-        transition(State.READY);
-      } catch (IOException | RuntimeException failure) {
-        joinFailed();
-        throw failure;
-      }
+    } else if (next == JoinState.JOINED) {
+      transition(State.READY);
     }
+  }
 
-    private synchronized void joinFailed() {
-      if (joinState != JoinState.FAILED) {
-        joinFailures.increment();
-        joinState = JoinState.FAILED;
-      }
-      fail("join");
-    }
+  boolean transmitting() {
+    return state == State.TRANSMITTING;
+  }
 
-    @Override
-    public synchronized void onState(StateEvent event) {
-      if (connection != this || disconnected) {
-        return;
+  void route(ReceiveEvent event) {
+    byte[] frame = event.getPayload();
+    LoRaPacket.Result result = LoRaPacket.parse(frame);
+    LoRaPacket packet = result.packet();
+    if (packet == null) {
+      reject(result.rejection() == LoRaPacket.Rejection.CRC ? crcFailures : malformed, result.rejection().name());
+      return;
+    }
+    boolean network = false;
+    boolean addressed = false;
+    boolean routed = false;
+    boolean accepted = false;
+    for (LoRaEndPoint endpoint : endpoints) {
+      if (packet.networkId() != endpoint.networkId()) {
+        continue;
       }
-      LOGGER.log(ServerLogMessages.LORA_MODEM_EVENT, getName(), event.getType());
-      switch (event.getType()) {
-        case DISCONNECTED -> fail("disconnect");
-        case ERROR -> {
-          // The current RAK AT catalog pauses continuous reception before each P2P send.
-          // maps-lora exposes RECEIVE_STOPPED through the fallback ERROR event.
-          boolean transmitPause = config.getMode() == WorkMode.P2P && sendsInFlight.get() > 0 && "RECEIVE_STOPPED".equals(event.getDetail());
-          if (!transmitPause) {
-            fail("error");
-          }
-        }
-        case MODE_CHANGED, CONNECTED -> {
-          if (ready) {
-            fail("modem reset");
-          }
-        }
-        case JOIN_FAILED -> joinFailed();
-        case JOIN_STARTED -> {
-          joinState = JoinState.JOINING;
-          transition(State.JOINING);
-        }
-        case JOINED -> {
-          joinState = JoinState.JOINED;
-          transition(State.READY);
-        }
-        case TRANSMIT_STARTED -> transition(State.TRANSMITTING);
-        case TRANSMIT_DONE -> transition(config.getMode() == WorkMode.P2P ? State.RECEIVING : State.READY);
-        case ACK_RECEIVED, ACK_TIMEOUT -> {
-          if (event.getType() == StateEventType.ACK_RECEIVED) {
-            acknowledgements.increment();
-          } else {
-            ackTimeouts.increment();
-          }
-          if (state == State.TRANSMITTING) {
-            transition(State.READY);
-          }
-        }
-        case RECEIVE_STARTED -> transition(State.RECEIVING);
-        case RECEIVE_TIMEOUT -> {
-          if (config.getMode() == WorkMode.P2P) {
-            fail("receive timeout");
-          }
-        }
-        default -> { /* Catalog and provisioning events are informational. */ }
+      network = true;
+      if (!packet.matches(endpoint.networkId(), endpoint.node())) {
+        continue;
+      }
+      addressed = true;
+      if (config.getMode() == WorkMode.LORAWAN && !Integer.valueOf(endpoint.getFPort()).equals(event.getPort())) {
+        continue;
+      }
+      routed = true;
+      if (endpoint.receive(packet, event)) {
+        accepted = true;
       }
     }
+    if (accepted) {
+      packetsReceived.increment();
+      bytesReceived.add(frame.length);
+    } else if (!network) {
+      reject(networkMismatches, "network");
+    } else if (!addressed) {
+      reject(addressRejections, "address");
+    } else if (!routed) {
+      reject(portMismatches, "fPort");
+    }
+  }
 
-    @Override
-    public void onReceive(ReceiveEvent event) {
-      if (connection != this || disconnected || event.getWorkMode() != config.getMode()) {
-        return;
-      }
-      LoRaPacket.Result result = LoRaPacket.parse(event.getPayload());
-      LoRaPacket packet = result.packet();
-      if (packet == null) {
-        reject(result.rejection() == LoRaPacket.Rejection.CRC ? crcFailures : malformed, result.rejection().name());
-        return;
-      }
-      boolean network = false;
-      boolean addressed = false;
-      boolean routed = false;
-      boolean accepted = false;
-      for (LoRaEndPoint endpoint : endpoints) {
-        if (packet.networkId() != endpoint.networkId()) {
-          continue;
-        }
-        network = true;
-        if (!packet.matches(endpoint.networkId(), endpoint.node())) {
-          continue;
-        }
-        addressed = true;
-        if (config.getMode() == WorkMode.LORAWAN && !Integer.valueOf(endpoint.getFPort()).equals(event.getPort())) {
-          continue;
-        }
-        routed = true;
-        if (endpoint.receive(packet, event)) {
-          accepted = true;
-        } else {
-          queueOverflows.increment();
-        }
-      }
-      if (accepted) {
-        packetsReceived.increment();
-        bytesReceived.add(event.getPayload().length);
-      } else if (!network) {
-        reject(networkMismatches, "network");
-      } else if (!addressed) {
-        reject(addressRejections, "address");
-      } else if (!routed) {
-        reject(portMismatches, "fPort");
-      }
-    }
-
-    private void reject(LongAdder counter, String reason) {
-      counter.increment();
-      LOGGER.log(ServerLogMessages.LORA_REJECTED, getName(), reason);
-    }
+  private void reject(LongAdder counter, String reason) {
+    counter.increment();
+    LOGGER.log(ServerLogMessages.LORA_REJECTED, getName(), reason);
   }
 }

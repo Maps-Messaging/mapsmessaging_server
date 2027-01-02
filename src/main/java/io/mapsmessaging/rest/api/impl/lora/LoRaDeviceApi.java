@@ -23,9 +23,12 @@ package io.mapsmessaging.rest.api.impl.lora;
 
 import io.mapsmessaging.dto.rest.lora.LoRaDeviceInfoDTO;
 import io.mapsmessaging.dto.rest.lora.LoRaEndPointConnectionInfoDTO;
+import io.mapsmessaging.logging.Logger;
+import io.mapsmessaging.logging.LoggerFactory;
+import io.mapsmessaging.logging.ServerLogMessages;
 import io.mapsmessaging.network.io.impl.lora.LoRaDevice;
-import io.mapsmessaging.network.io.impl.lora.LoRaEndPoint;
 import io.mapsmessaging.network.io.impl.lora.LoRaDeviceManager;
+import io.mapsmessaging.network.io.impl.lora.LoRaEndPoint;
 import io.mapsmessaging.rest.responses.StatusResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -33,23 +36,25 @@ import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
-import jakarta.ws.rs.GET;
-import jakarta.ws.rs.Path;
-import jakarta.ws.rs.PathParam;
-import jakarta.ws.rs.QueryParam;
-import jakarta.ws.rs.POST;
-import jakarta.ws.rs.Produces;
-import jakarta.ws.rs.core.MediaType;
-import jakarta.ws.rs.core.Response;
 
 import java.util.ArrayList;
 import java.util.List;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.POST;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.PathParam;
+import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.QueryParam;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
 
 import static io.mapsmessaging.rest.api.Constants.URI_PATH;
 
 @Tag(name = "LoRa Device Management")
 @Path(URI_PATH + "/device/lora")
 public class LoRaDeviceApi extends LoraBaseRestApi {
+
+  private static final Logger LOGGER = LoggerFactory.getLogger(LoRaDeviceApi.class);
 
   @GET
   @Produces(MediaType.APPLICATION_JSON)
@@ -90,7 +95,8 @@ public class LoRaDeviceApi extends LoraBaseRestApi {
           .forEachOrdered(deviceInfos::add);
       LoRaDeviceInfoDTO[] result = deviceInfos.toArray(new LoRaDeviceInfoDTO[0]);
       return Response.ok(result, MediaType.APPLICATION_JSON).build();
-    } catch (Exception ex) {
+    } catch (Exception failure) {
+      LOGGER.log(ServerLogMessages.LORA_REST_FAILURE, "list devices", failure.getClass().getSimpleName());
       return Response.status(Response.Status.INTERNAL_SERVER_ERROR)
           .entity(new StatusResponse("Failed to retrieve LoRa devices"))
           .type(MediaType.APPLICATION_JSON)
@@ -189,7 +195,8 @@ public class LoRaDeviceApi extends LoraBaseRestApi {
 
       LoRaDeviceInfoDTO deviceInfo = lookup.getFirst().getStatistics();
       return Response.ok(deviceInfo, MediaType.APPLICATION_JSON).build();
-    } catch (Exception ex) {
+    } catch (Exception failure) {
+      LOGGER.log(ServerLogMessages.LORA_REST_FAILURE, "read device", failure.getClass().getSimpleName());
       return Response.status(Response.Status.INTERNAL_SERVER_ERROR)
           .entity(new StatusResponse("Failed to retrieve LoRa device"))
           .type(MediaType.APPLICATION_JSON)
@@ -309,7 +316,8 @@ public class LoRaDeviceApi extends LoraBaseRestApi {
           .entity(new StatusResponse("LoRa endpoint not found"))
           .type(MediaType.APPLICATION_JSON)
           .build();
-    } catch (Exception ex) {
+    } catch (Exception failure) {
+      LOGGER.log(ServerLogMessages.LORA_REST_FAILURE, "list connections", failure.getClass().getSimpleName());
       return Response.status(Response.Status.INTERNAL_SERVER_ERROR)
           .entity(new StatusResponse("Failed to retrieve LoRa endpoint connections"))
           .type(MediaType.APPLICATION_JSON)

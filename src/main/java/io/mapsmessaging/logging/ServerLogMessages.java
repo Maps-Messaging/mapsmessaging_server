@@ -637,11 +637,16 @@ public enum ServerLogMessages implements LogMessage {
   SERIAL_PORT_SCANNER_LOST(LEVEL.WARN, SERVER_CATEGORY.PROTOCOL, "Serial port {} has been disconnected"),
   //</editor-fold>
 
+  LORA_PORT_REQUEST(LEVEL.INFO, SERVER_CATEGORY.PROTOCOL, "LoRa modem {} registering for serial {} {}"),
+  LORA_PORT_FOUND(LEVEL.INFO, SERVER_CATEGORY.PROTOCOL, "LoRa modem {} found port {} (serial {})"),
+  LORA_PORT_BOUND(LEVEL.INFO, SERVER_CATEGORY.PROTOCOL, "LoRa modem {} opened port {} at {} baud"),
+  LORA_ENDPOINT_MATCH(LEVEL.INFO, SERVER_CATEGORY.PROTOCOL, "LoRa port {} matched endpoint {} (lora://{}:{}/, networkId {})"),
   LORA_STATE(LEVEL.INFO, SERVER_CATEGORY.PROTOCOL, "LoRa modem {} changed state to {}"),
   LORA_MODEM_EVENT(LEVEL.DEBUG, SERVER_CATEGORY.PROTOCOL, "LoRa modem {} reported {}"),
   LORA_REJECTED(LEVEL.DEBUG, SERVER_CATEGORY.PROTOCOL, "LoRa modem {} rejected datagram ({})"),
   LORA_RECOVERY(LEVEL.WARN, SERVER_CATEGORY.PROTOCOL, "LoRa modem {} scheduling recovery ({})"),
   LORA_LINK_FAILURE(LEVEL.WARN, SERVER_CATEGORY.PROTOCOL, "LoRa modem {} failed during {} ({})"),
+  LORA_REST_FAILURE(LEVEL.WARN, SERVER_CATEGORY.PROTOCOL, "LoRa REST operation {} failed ({})"),
   LORA_QUEUE_FULL(LEVEL.WARN, SERVER_CATEGORY.PROTOCOL, "LoRa receive queue full on {}"),
 
   //<editor-fold desc="File operation log messages">

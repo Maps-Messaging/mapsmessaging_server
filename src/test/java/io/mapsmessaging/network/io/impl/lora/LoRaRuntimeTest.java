@@ -19,7 +19,6 @@
 
 package io.mapsmessaging.network.io.impl.lora;
 
-import com.fazecast.jSerialComm.SerialPort;
 import io.mapsmessaging.MessageDaemon;
 import io.mapsmessaging.api.MessageEvent;
 import io.mapsmessaging.api.Session;
@@ -32,10 +31,13 @@ import io.mapsmessaging.config.protocol.impl.MavlinkConfig;
 import io.mapsmessaging.config.protocol.impl.MqttSnConfig;
 import io.mapsmessaging.configuration.ConfigurationProperties;
 import io.mapsmessaging.dto.rest.config.lora.LoRaDeviceConfigDTO;
-import io.mapsmessaging.dto.rest.lora.LoRaEndPointConnectionInfoDTO;
+import io.mapsmessaging.dto.rest.config.lora.LoRaOtaaConfigDTO;
+import io.mapsmessaging.dto.rest.config.lora.LoRaP2PConfigDTO;
+import io.mapsmessaging.dto.rest.config.lora.LoRaWanConfigDTO;
 import io.mapsmessaging.dto.rest.config.network.EndPointServerConfigDTO;
 import io.mapsmessaging.dto.rest.config.network.SerialDeviceDTO;
 import io.mapsmessaging.dto.rest.config.network.impl.LoRaEndPointConfigDTO;
+import io.mapsmessaging.dto.rest.lora.LoRaEndPointConnectionInfoDTO;
 import io.mapsmessaging.lora.DefaultLoRaLinkFactory;
 import io.mapsmessaging.lora.LoRaLinkFactory;
 import io.mapsmessaging.lora.api.Capabilities;
@@ -56,14 +58,20 @@ import io.mapsmessaging.network.io.Packet;
 import io.mapsmessaging.network.io.ServerPacket;
 import io.mapsmessaging.network.io.impl.SelectorCallback;
 import io.mapsmessaging.network.io.impl.SelectorTask;
-import io.mapsmessaging.network.protocol.ProtocolImplFactory;
-import io.mapsmessaging.network.protocol.impl.mavlink.MavlinkProtocolFactory;
-import io.mapsmessaging.network.protocol.impl.mavlink.MavlinkProtocol;
-import io.mapsmessaging.network.protocol.impl.mavlink.MavlinkDeviceKey;
+import io.mapsmessaging.network.io.impl.serial.management.SerialPortListener;
+import io.mapsmessaging.network.io.impl.serial.management.SerialPortScanner;
 import io.mapsmessaging.network.io.impl.udp.UDPFacadeEndPoint;
+import io.mapsmessaging.network.protocol.ProtocolImplFactory;
+import io.mapsmessaging.network.protocol.impl.mavlink.MavlinkDeviceKey;
+import io.mapsmessaging.network.protocol.impl.mavlink.MavlinkProtocol;
+import io.mapsmessaging.network.protocol.impl.mavlink.MavlinkProtocolFactory;
 import io.mapsmessaging.network.protocol.impl.mqtt_sn.MQTT_SNProtocolFactory;
 import io.mapsmessaging.rest.api.impl.lora.LoRaDeviceApi;
-import jakarta.ws.rs.core.Response;
+import io.mapsmessaging.test.WaitForState;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import com.fazecast.jSerialComm.SerialPort;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -72,15 +80,12 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.MockedStatic;
 
-import javax.management.ObjectName;
-import javax.management.MBeanServer;
-import javax.management.openmbean.CompositeData;
-import java.lang.management.ManagementFactory;
-import java.net.InetSocketAddress;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PipedInputStream;
 import java.io.PipedOutputStream;
+import java.lang.management.ManagementFactory;
+import java.net.InetSocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.channels.SelectionKey;
 import java.nio.charset.StandardCharsets;
@@ -96,18 +101,24 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import jakarta.ws.rs.core.Response;
+import javax.management.MBeanServer;
+import javax.management.ObjectName;
+import javax.management.openmbean.CompositeData;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class LoRaRuntimeTest {
   private final SerialPort port = mock(SerialPort.class);
-  private final AtomicReference<SerialPort> available = new AtomicReference<>(port);
+  private final SerialPortScanner scanner = mock(SerialPortScanner.class);
+  private final AtomicReference<SerialPortListener> registration = new AtomicReference<>();
+  private SerialPort available = port;
   private final LoRaLinkFactory factory = mock(LoRaLinkFactory.class);
   private final LoRaLink link = mock(LoRaLink.class);
   private final AtomicReference<LoRaListener> listener = new AtomicReference<>();
   private final LoRaDeviceConfigDTO config = new LoRaDeviceConfigDTO();
-  private LoRaDevice device = new LoRaDevice(config, factory, available::get);
+  private LoRaDevice device = new LoRaDevice(config, factory, scanner);
   private final AtomicBoolean open = new AtomicBoolean();
   private final byte[] data = {3, 1, 2};
 
@@ -122,7 +133,11 @@ class LoRaRuntimeTest {
     config.setName("radio");
     config.setProvider(LoRaLinkProviderType.RAK_AT);
     config.setMode(WorkMode.P2P);
-    config.setP2p(new LoRaDeviceConfigDTO.P2P(915000000, 7, 0, 0, 8, 14));
+    config.setP2p(new LoRaP2PConfigDTO(915000000, 7, 0, 0, 8, 14));
+    when(scanner.add(eq("test"), any())).thenAnswer(call -> {
+      registration.set(call.getArgument(1));
+      return available;
+    });
     when(port.isOpen()).thenAnswer(call -> open.get());
     when(port.openPort()).thenAnswer(call -> open.compareAndSet(false, true));
     when(port.closePort()).thenAnswer(call -> open.compareAndSet(true, false));
@@ -139,7 +154,16 @@ class LoRaRuntimeTest {
     when(link.send(any())).thenReturn(CompletableFuture.completedFuture(null));
   }
 
-  private LoRaEndPoint endpoint(int node, int network) {
+  private void awaitState(String expected) throws IOException {
+    WaitForState.waitFor(10, TimeUnit.SECONDS, () -> expected.equals(device.getStatistics().getState()));
+    assertEquals(expected, device.getStatistics().getState());
+  }
+
+  private void awaitReady() throws IOException {
+    awaitState(config.getMode() == WorkMode.P2P ? "RECEIVING" : "READY");
+  }
+
+  private LoRaEndPoint endpoint(int node, int network) throws IOException {
     LoRaEndPointConfigDTO settings = new LoRaEndPointConfigDTO();
     settings.setNetworkId(network);
     settings.setFPort(10);
@@ -153,8 +177,15 @@ class LoRaRuntimeTest {
     when(server.getUrl()).thenReturn(new LoRaEndPointURL("lora://radio:" + node + "/"));
     when(server.getConfig()).thenReturn(serverConfig);
     LoRaEndPoint endpoint = new LoRaEndPoint(node, server, device, List.of());
+    boolean alreadyOpen = open.get() && device.getEndpoints().isEmpty();
     device.attach(endpoint);
-    device.refresh();
+    if (available != null) {
+      if (alreadyOpen) {
+        awaitState("FAILED");
+      } else {
+        awaitReady();
+      }
+    }
     return endpoint;
   }
 
@@ -164,7 +195,7 @@ class LoRaRuntimeTest {
   }
 
   @Test
-  void discoversServerAndBothDatagramProtocols() {
+  void discovers_server_and_both_datagram_protocols() {
     assertTrue(ServiceLoader.load(EndPointServerFactory.class).stream().anyMatch(provider -> provider.type() == LoRaEndPointServerFactory.class));
     for (Class<? extends ProtocolImplFactory> type : List.of(MQTT_SNProtocolFactory.class, MavlinkProtocolFactory.class)) {
       ProtocolImplFactory protocol = ServiceLoader.load(ProtocolImplFactory.class).stream().filter(provider -> provider.type() == type).findFirst().orElseThrow().get();
@@ -173,7 +204,7 @@ class LoRaRuntimeTest {
   }
 
   @Test
-  void sharesOneModemAndFiltersBeforeDispatch() throws IOException {
+  void shares_one_modem_and_filters_before_dispatch() throws IOException {
     try (LoRaEndPoint first = endpoint(2, 0x4d50)) {
       try (LoRaEndPoint second = endpoint(3, 0x4d50); LoRaEndPoint other = endpoint(2, 0x4d51)) {
         verify(port).openPort();
@@ -212,7 +243,7 @@ class LoRaRuntimeTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
-  void provisionsBeforeOptionalJoinAndRoutesByApplicationPort(boolean join) throws IOException {
+  void provisions_before_optional_join_and_routes_by_application_port(boolean join) throws IOException {
     configureWan(join);
     verifyWan(join);
   }
@@ -220,8 +251,8 @@ class LoRaRuntimeTest {
   private void configureWan(boolean join) {
     config.setMode(WorkMode.LORAWAN);
     config.setP2p(null);
-    config.setLorawan(new LoRaDeviceConfigDTO.LoRaWan(6, "0002", LoRaWanClass.A, false, 0, JoinMode.OTAA, join,
-        new LoRaDeviceConfigDTO.Otaa("0011223344556677", "1122334455667788", "00112233445566778899AABBCCDDEEFF"), null));
+    config.setLorawan(new LoRaWanConfigDTO(6, "0002", LoRaWanClass.A, false, 0, JoinMode.OTAA, join,
+        new LoRaOtaaConfigDTO("0011223344556677", "1122334455667788", "00112233445566778899AABBCCDDEEFF"), null));
   }
 
   private void verifyWan(boolean join) throws IOException {
@@ -248,16 +279,15 @@ class LoRaRuntimeTest {
   }
 
   @Test
-  void unplugRebindAndFailedWritesPreserveOwnershipAndPacketPosition() throws IOException {
+  void unplug_rebind_and_failed_writes_preserve_ownership_and_packet_position() throws IOException {
     try (LoRaEndPoint endpoint = endpoint(2, 42)) {
       LoRaListener stale = listener.get();
-      available.set(null);
-      device.refresh();
+      registration.get().unbind(port);
       assertFalse(open.get());
       Packet packet = new Packet(ByteBuffer.wrap(data));
       assertThrows(IOException.class, () -> endpoint.sendPacket(packet));
-      available.set(port);
-      device.refresh();
+      registration.get().bind(port);
+      awaitReady();
       assertTrue(open.get());
       stale.onReceive(ReceiveEvent.builder().workMode(WorkMode.P2P).payload(new LoRaPacket(42, 5, 2, data).encode()).build());
       assertEquals(0, endpoint.info().getIncomingQueueSize());
@@ -268,8 +298,84 @@ class LoRaRuntimeTest {
     }
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {false, true})
+  void logs_requested_port_discovery_and_each_endpoint_match(boolean bySerial) throws Exception {
+    Logger logger = (Logger) org.slf4j.LoggerFactory.getLogger(LoRaDevice.class.getPackageName());
+    ListAppender<ILoggingEvent> capture = new ListAppender<>();
+    capture.start();
+    logger.addAppender(capture);
+    try {
+      when(port.getSystemPortName()).thenReturn("ttyUSB3");
+      when(port.getSerialNumber()).thenReturn("RAK123");
+      if (bySerial) {
+        config.getSerialDevice().setSerialNo("RAK123");
+        when(scanner.addBySerial(eq("RAK123"), any())).thenAnswer(call -> {
+          registration.set(call.getArgument(1));
+          return null;
+        });
+        available = null;
+      }
+      try (LoRaEndPoint first = endpoint(2, 0x4D50)) {
+        if (bySerial) {
+          registration.get().bind(port);
+          awaitReady();
+          available = port;
+        }
+        try (LoRaEndPoint second = endpoint(3, 0x4D51)) {
+          assertEquals(2, device.getEndpoints().size());
+        }
+      }
+      List<String> messages = capture.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+      assertTrue(messages.contains("LoRa modem radio registering for serial " + (bySerial ? "number RAK123" : "port test")), messages::toString);
+      assertTrue(messages.contains("LoRa modem radio found port ttyUSB3 (serial RAK123)"));
+      assertTrue(messages.contains("LoRa modem radio opened port ttyUSB3 at 115200 baud"));
+      assertTrue(messages.contains("LoRa port ttyUSB3 matched endpoint radio-2 (lora://radio:2/, networkId 0x4D50)"));
+      assertTrue(messages.contains("LoRa port ttyUSB3 matched endpoint radio-3 (lora://radio:3/, networkId 0x4D51)"));
+    } finally {
+      logger.detachAppender(capture);
+      capture.stop();
+    }
+  }
+
   @Test
-  void doesNotTakeOverAnAlreadyOpenPort() throws IOException {
+  void serial_number_callbacks_share_one_registration_and_ignore_retired_bindings() throws IOException {
+    available = null;
+    config.getSerialDevice().setSerialNo("modem1");
+    ArgumentCaptor<SerialPortListener> callback = ArgumentCaptor.forClass(SerialPortListener.class);
+    try (LoRaEndPoint first = endpoint(2, 42); LoRaEndPoint second = endpoint(3, 42)) {
+      verify(scanner).addBySerial(eq("modem1"), callback.capture());
+      verifyNoMoreInteractions(scanner);
+      verifyNoInteractions(factory);
+      callback.getValue().bind(port);
+      callback.getValue().bind(port);
+      awaitReady();
+      verify(port).openPort();
+      callback.getValue().unbind(port);
+      assertFalse(open.get());
+      callback.getValue().bind(port);
+      awaitReady();
+      verify(port, times(2)).openPort();
+    }
+    callback.getValue().bind(port);
+    verify(scanner, never()).del(any());
+    assertFalse(open.get());
+    verify(port, times(2)).openPort();
+  }
+
+  @Test
+  void ignores_cancelled_listener_without_counting_an_overflow() throws Exception {
+    try (LoRaEndPoint endpoint = endpoint(2, 42)) {
+      endpoint.register(0, null).get().cancel();
+      deliver(42, 7, 2, null);
+      assertEquals(0, endpoint.info().getPacketsAccepted());
+      assertEquals(0, device.getStatistics().getQueueOverflows());
+    }
+    verify(scanner).del("test");
+  }
+
+  @Test
+  void does_not_take_over_an_already_open_port() throws IOException {
     open.set(true);
     try (LoRaEndPoint endpoint = endpoint(2, 42)) {
       assertThrows(IOException.class, () -> endpoint.sendPacket(new Packet(ByteBuffer.wrap(data))));
@@ -279,7 +385,7 @@ class LoRaRuntimeTest {
   }
 
   @Test
-  void datagramSelectorReadsAndDrainsQueuedReplies() throws IOException {
+  void datagram_selector_reads_and_drains_queued_replies() throws IOException {
     try (LoRaEndPoint endpoint = endpoint(2, 42)) {
       SelectorCallback callback = mock(SelectorCallback.class);
       when(callback.getEndPoint()).thenReturn(endpoint);
@@ -308,11 +414,11 @@ class LoRaRuntimeTest {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
-  void publishedLibraryExchangesDatagramsWithSimulatedRakSerialPort(boolean wan) throws Exception {
+  void published_library_exchanges_datagrams_with_simulated_rak_serial_port(boolean wan) throws Exception {
     if (wan) {
       configureWan(true);
     }
-    device = new LoRaDevice(config, new DefaultLoRaLinkFactory(), available::get);
+    device = new LoRaDevice(config, new DefaultLoRaLinkFactory(), scanner);
     List<String> commands = new CopyOnWriteArrayList<>();
     try (PipedInputStream input = new PipedInputStream(); PipedOutputStream modem = new PipedOutputStream(input)) {
       when(port.getInputStream()).thenReturn(input);
@@ -369,13 +475,13 @@ class LoRaRuntimeTest {
   }
 
   @Test
-  void closingLastEndpointInterruptsOutstandingJoin() throws IOException {
+  void closing_last_endpoint_interrupts_outstanding_join() throws IOException {
     configureWan(true);
     when(link.join()).thenReturn(new CompletableFuture<>());
-    available.set(null);
+    available = null;
     LoRaEndPoint endpoint = endpoint(2, 42);
     device.detach(endpoint);
-    available.set(port);
+    available = port;
     device.attach(endpoint);
     try (endpoint) {
       verify(link, timeout(3000)).join();
@@ -386,7 +492,7 @@ class LoRaRuntimeTest {
 
   @ParameterizedTest
   @ValueSource(ints = {1, 0x17})
-  void mqttSnGatewayDiscoveryRepliesToSenderOnRadio(int type) throws IOException {
+  void mqtt_sn_gateway_discovery_replies_to_sender_on_radio(int type) throws IOException {
     try (LoRaEndPoint endpoint = endpoint(2, 42)) {
       ConfigurationProperties settings = new ConfigurationProperties();
       settings.put("gatewayId", "12");
@@ -410,7 +516,7 @@ class LoRaRuntimeTest {
   }
 
   @Test
-  void mavlinkReceivesUnwrappedHeartbeat(@TempDir Path folder) throws Exception {
+  void mavlink_receives_unwrapped_heartbeat(@TempDir Path folder) throws Exception {
     try (LoRaEndPoint endpoint = endpoint(2, 42)) {
       ConfigurationProperties settings = new ConfigurationProperties();
       settings.put("tlogDirectory", folder.toString());
@@ -434,7 +540,7 @@ class LoRaRuntimeTest {
   }
 
   @Test
-  void serverStartsPausesResumesAndReleasesTheLastBinding() throws IOException {
+  void server_starts_pauses_resumes_and_releases_the_last_binding() throws IOException {
     ConfigurationProperties properties = new ConfigurationProperties();
     properties.put("name", "drones");
     properties.put("url", "lora://radio:2/");
@@ -446,14 +552,14 @@ class LoRaRuntimeTest {
       try (LoRaEndPointServer server = new LoRaEndPointServer(new LoRaEndPointURL(serverConfig.getUrl()), serverConfig, device, new MavlinkProtocolFactory(), List.of())) {
         server.start();
         server.register();
-        device.refresh();
+        awaitReady();
         assertEquals(1, device.getEndpoints().size());
         assertTrue(open.get());
         server.deregister();
         assertTrue(device.getEndpoints().isEmpty());
         assertFalse(open.get());
         server.register();
-        device.refresh();
+        awaitReady();
         assertTrue(open.get());
       }
       assertFalse(open.get());
@@ -466,7 +572,7 @@ class LoRaRuntimeTest {
   }
 
   @Test
-  void radioAndEndpointCountersDistinguishRejectedFramesAndFanOut() throws IOException {
+  void radio_and_endpoint_counters_distinguish_rejected_frames_and_fan_out() throws IOException {
     try (LoRaEndPoint first = endpoint(2, 42); LoRaEndPoint second = endpoint(3, 42)) {
       deliver(42, 9, 255, null);
       deliver(41, 9, 255, null);
@@ -496,7 +602,7 @@ class LoRaRuntimeTest {
   }
 
   @Test
-  void modemLimitIncludesMapsHeaderAndChecksum() throws IOException {
+  void modem_limit_includes_maps_header_and_checksum() throws IOException {
     when(link.getCapabilities()).thenReturn(CompletableFuture.completedFuture(Capabilities.builder().maxPayloadBytes(51).build()));
     try (LoRaEndPoint endpoint = endpoint(2, 42)) {
       assertEquals(45, device.getStatistics().getMaxPayloadBytes());
@@ -510,13 +616,13 @@ class LoRaRuntimeTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"DISCONNECTED", "ERROR", "MODE_CHANGED", "RECEIVE_TIMEOUT"})
-  void recoversEvenWhenPortStaysOpen(String event) throws IOException {
+  void recovers_even_when_port_stays_open(String event) throws IOException {
     try (LoRaEndPoint endpoint = endpoint(2, 42)) {
       LoRaListener stale = listener.get();
       state(StateEventType.valueOf(event));
       assertEquals("FAILED", device.getStatistics().getState());
       assertThrows(IOException.class, () -> endpoint.sendPacket(new Packet(ByteBuffer.wrap(data))));
-      device.refresh();
+      awaitReady();
       stale.onState(StateEvent.builder().type(StateEventType.ERROR).build());
       assertEquals("RECEIVING", device.getStatistics().getState());
       assertEquals(1, device.getStatistics().getRecoveries());
@@ -525,18 +631,18 @@ class LoRaRuntimeTest {
   }
 
   @Test
-  void commandTimeoutReopensTransport() throws IOException {
+  void command_timeout_reopens_transport() throws IOException {
     when(link.send(any())).thenReturn(CompletableFuture.failedFuture(new java.util.concurrent.TimeoutException()));
     try (LoRaEndPoint endpoint = endpoint(2, 42)) {
       assertThrows(IOException.class, () -> endpoint.sendPacket(new Packet(ByteBuffer.wrap(data))));
       assertEquals(1, device.getStatistics().getSendFailures());
-      device.refresh();
+      awaitReady();
       verify(port, times(2)).openPort();
     }
   }
 
   @Test
-  void manualJoinIsExplicitAndDoesNotQueueDuplicates() throws Exception {
+  void manual_join_is_explicit_and_does_not_queue_duplicates() throws Exception {
     configureWan(false);
     CompletableFuture<Void> joined = new CompletableFuture<>();
     when(link.join()).thenReturn(joined);
@@ -547,7 +653,7 @@ class LoRaRuntimeTest {
       verify(link, timeout(3000)).join();
       assertEquals("JOINING", device.getStatistics().getJoinState());
       joined.complete(null);
-      device.refresh();
+      awaitReady();
       assertEquals("JOINED", device.getStatistics().getJoinState());
       state(StateEventType.TRANSMIT_STARTED);
       assertEquals("TRANSMITTING", device.getStatistics().getState());
@@ -560,7 +666,7 @@ class LoRaRuntimeTest {
       assertEquals(1, device.getStatistics().getAcknowledgements());
       assertEquals(1, device.getStatistics().getAckTimeouts());
       state(StateEventType.JOIN_FAILED);
-      device.refresh();
+      awaitReady();
       verify(link).join();
       assertEquals(1, device.getStatistics().getJoinFailures());
       assertEquals("UNKNOWN", device.getStatistics().getJoinState());
@@ -569,7 +675,7 @@ class LoRaRuntimeTest {
   }
 
   @Test
-  void managementBeansFollowTheLastBinding() throws Exception {
+  void management_beans_follow_the_last_binding() throws Exception {
     MBeanServer server = ManagementFactory.getPlatformMBeanServer();
     ObjectName physical = new ObjectName("io.mapsmessaging:loRaDevice=" + ObjectName.quote("radio"));
     ObjectName logical = new ObjectName(physical + ", networkId=42, node=2");
@@ -583,7 +689,7 @@ class LoRaRuntimeTest {
   }
 
   @Test
-  void mavlinkOutboundUsesThePeerFromTheReceivedDatagram() throws Exception {
+  void mavlink_outbound_uses_the_peer_from_the_received_datagram() throws Exception {
     try (LoRaEndPoint endpoint = endpoint(2, 42)) {
       deliver(42, 7, 2, null);
       Packet incoming = new Packet(32, false);
@@ -624,16 +730,16 @@ class LoRaRuntimeTest {
   }
 
   @Test
-  void reconfiguresOneSharedRadioWithoutReplacingLogicalEndpoints() throws Exception {
+  void reconfigures_one_shared_radio_without_replacing_logical_endpoints() throws Exception {
     try (LoRaEndPoint first = endpoint(2, 42); LoRaEndPoint second = endpoint(3, 42)) {
       LoRaDeviceConfigDTO next = new LoRaDeviceConfigDTO();
       next.setName(config.getName());
       next.setSerialDevice(config.getSerialDevice());
       next.setMode(config.getMode());
       next.setProvider(config.getProvider());
-      next.setP2p(new LoRaDeviceConfigDTO.P2P(916000000, 7, 0, 0, 8, 14));
+      next.setP2p(new LoRaP2PConfigDTO(916000000, 7, 0, 0, 8, 14));
       device.reconfigure(next);
-      device.refresh();
+      awaitReady();
       device.reconfigure(next);
       verify(port, times(2)).openPort();
       verify(port).closePort();
@@ -645,7 +751,38 @@ class LoRaRuntimeTest {
   }
 
   @Test
-  void physicalUpdatesPreserveTheStartupInventory() {
+  void late_send_failure_cannot_reset_a_reconfigured_modem() throws Exception {
+    CompletableFuture<Void> pending = new CompletableFuture<>();
+    when(link.send(any())).thenReturn(pending);
+    try (LoRaEndPoint endpoint = endpoint(2, 42)) {
+      SerialPortListener original = registration.get();
+      Packet packet = new Packet(ByteBuffer.wrap(data));
+      CompletableFuture<Void> result = CompletableFuture.runAsync(() -> assertThrows(IOException.class, () -> endpoint.sendPacket(packet)));
+      try {
+        verify(link, timeout(3000)).send(any());
+        LoRaDeviceConfigDTO replacement = new LoRaDeviceConfigDTO();
+        replacement.setName(config.getName());
+        replacement.setProvider(config.getProvider());
+        replacement.setMode(WorkMode.P2P);
+        replacement.setSerialDevice(config.getSerialDevice());
+        replacement.setP2p(new LoRaP2PConfigDTO(916000000, 7, 0, 0, 8, 14));
+        device.reconfigure(replacement);
+        awaitReady();
+        original.unbind(port);
+      } finally {
+        pending.completeExceptionally(new IOException("late failure"));
+      }
+      result.get(3, TimeUnit.SECONDS);
+      assertEquals(0, packet.position());
+      assertEquals("RECEIVING", device.getStatistics().getState());
+      assertTrue(open.get());
+      verify(scanner, times(2)).add(eq("test"), any());
+      verify(port, times(2)).openPort();
+    }
+  }
+
+  @Test
+  void physical_updates_preserve_the_startup_inventory() {
     LoRaDeviceManagerConfig current = new LoRaDeviceManagerConfig();
     current.getDeviceConfigList().add(config);
     LoRaDeviceManager registry = new LoRaDeviceManager(current);
@@ -667,7 +804,7 @@ class LoRaRuntimeTest {
   }
 
   @Test
-  void deliveryOptionsApplyWithoutChangingTheBinding() throws Exception {
+  void delivery_options_apply_without_changing_the_binding() throws Exception {
     configureWan(false);
     ConfigurationProperties properties = new ConfigurationProperties();
     properties.put("name", "drones");
@@ -683,7 +820,7 @@ class LoRaRuntimeTest {
         network.onLoRaUpdate(server::reconfigure);
         server.start();
         server.register();
-        device.refresh();
+        awaitReady();
         LoRaEndPoint endpoint = device.getEndpoints().getFirst();
         properties.put("fPort", 21);
         properties.put("confirmed", true);
@@ -700,10 +837,11 @@ class LoRaRuntimeTest {
   }
 
   @Test
-  void restSeparatesNetworksAndExposesManualJoin() throws Exception {
+  void rest_separates_networks_and_exposes_manual_join() throws Exception {
     configureWan(false);
     LoRaDeviceApi api = new LoRaDeviceApi() {
-      @Override protected void hasAccess(String resource) {
+      @Override
+      protected void hasAccess(String resource) {
         assertEquals("lora", resource);
       }
     };
@@ -730,12 +868,12 @@ class LoRaRuntimeTest {
   }
 
   @Test
-  void failedAutomaticJoinIsRetriedAfterReconnect() throws IOException {
+  void failed_automatic_join_is_retried_after_reconnect() throws IOException {
     configureWan(true);
     try (LoRaEndPoint endpoint = endpoint(2, 42)) {
       state(StateEventType.JOIN_FAILED);
       assertEquals("FAILED", device.getStatistics().getJoinState());
-      device.refresh();
+      awaitReady();
       verify(link, times(2)).join();
       assertEquals("JOINED", device.getStatistics().getJoinState());
       deliver(42, 7, 2, 22);

@@ -19,11 +19,11 @@
 
 package io.mapsmessaging.config;
 
+import io.mapsmessaging.dto.rest.config.lora.LoRaAbpConfigDTO;
 import io.mapsmessaging.dto.rest.config.lora.LoRaDeviceConfigDTO;
-import io.mapsmessaging.dto.rest.config.lora.LoRaDeviceConfigDTO.Abp;
-import io.mapsmessaging.dto.rest.config.lora.LoRaDeviceConfigDTO.LoRaWan;
-import io.mapsmessaging.dto.rest.config.lora.LoRaDeviceConfigDTO.Otaa;
-import io.mapsmessaging.dto.rest.config.lora.LoRaDeviceConfigDTO.P2P;
+import io.mapsmessaging.dto.rest.config.lora.LoRaOtaaConfigDTO;
+import io.mapsmessaging.dto.rest.config.lora.LoRaP2PConfigDTO;
+import io.mapsmessaging.dto.rest.config.lora.LoRaWanConfigDTO;
 import io.mapsmessaging.dto.rest.config.network.SerialDeviceDTO;
 import io.mapsmessaging.lora.api.AbpCredentials;
 import io.mapsmessaging.lora.api.JoinMode;
@@ -52,21 +52,21 @@ public final class LoRaModemConfig {
         .build();
   }
 
-  public static P2PConfig p2p(P2P radio) {
+  public static P2PConfig p2p(LoRaP2PConfigDTO radio) {
     return P2PConfig.builder()
         .frequencyHz(radio.frequencyHz()).spreadingFactor(radio.spreadingFactor()).bandwidthIndex(radio.bandwidthIndex())
         .codingRate(radio.codingRate()).preambleLength(radio.preambleLength()).transmitPowerDbm(radio.transmitPowerDbm()).build();
   }
 
-  public static LoRaWanConfig loRaWan(LoRaWan radio) {
+  public static LoRaWanConfig loRaWan(LoRaWanConfigDTO radio) {
     LoRaWanConfig.LoRaWanConfigBuilder config = LoRaWanConfig.builder()
         .bandId(radio.bandId()).channelMask(radio.channelMask()).deviceClass(radio.deviceClass())
         .adaptiveDataRate(radio.adaptiveDataRate()).dataRate(radio.dataRate()).joinMode(radio.joinMode());
     if (radio.joinMode() == JoinMode.OTAA) {
-      Otaa otaa = radio.otaa();
+      LoRaOtaaConfigDTO otaa = radio.otaa();
       config.otaaCredentials(OtaaCredentials.builder().deviceEui(otaa.deviceEui()).applicationEui(otaa.applicationEui()).applicationKey(otaa.applicationKey()).build());
     } else {
-      Abp abp = radio.abp();
+      LoRaAbpConfigDTO abp = radio.abp();
       config.abpCredentials(AbpCredentials.builder().deviceAddress(abp.deviceAddress()).networkSessionKey(abp.networkSessionKey())
           .applicationSessionKey(abp.applicationSessionKey()).build());
     }

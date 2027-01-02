@@ -32,16 +32,12 @@ import io.mapsmessaging.network.io.Packet;
 import io.mapsmessaging.network.io.Selectable;
 import io.mapsmessaging.utilities.admin.JMXManager;
 
-import javax.management.ObjectInstance;
-import javax.management.ObjectName;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.SocketAddress;
 import java.nio.ByteBuffer;
 import java.nio.channels.ClosedChannelException;
-import java.nio.channels.SelectableChannel;
 import java.nio.channels.SelectionKey;
-import java.nio.channels.Selector;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -50,6 +46,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.atomic.LongAdder;
+import javax.management.ObjectInstance;
+import javax.management.ObjectName;
 
 public final class LoRaEndPoint extends EndPoint implements LoRaEndPointMXBean {
   private ObjectInstance mbean;
@@ -66,7 +64,7 @@ public final class LoRaEndPoint extends EndPoint implements LoRaEndPointMXBean {
   private final LongAdder overflows = new LongAdder();
   private final LongAdder accepted = new LongAdder();
   private final LongAdder sent = new LongAdder();
-  private final RadioKey key = new RadioKey();
+  private final LoRaSelectionKey key = new LoRaSelectionKey(incoming);
   private final ExecutorService worker;
   private Selectable task;
   private boolean scheduled;
@@ -123,6 +121,7 @@ public final class LoRaEndPoint extends EndPoint implements LoRaEndPointMXBean {
     }
     if (!incoming.offer(packet)) {
       overflows.increment();
+      device.queueOverflow();
       logger.log(ServerLogMessages.LORA_QUEUE_FULL, name);
       return false;
     }
@@ -157,14 +156,14 @@ public final class LoRaEndPoint extends EndPoint implements LoRaEndPointMXBean {
     if (next == null) {
       return 0;
     }
-    byte[] payload = next.payload();
-    if (payload.length > packet.getRawBuffer().remaining()) {
+    int length = next.payloadLength();
+    if (length > packet.getRawBuffer().remaining()) {
       throw new IOException("LoRa receive buffer too small");
     }
     packet.setFromAddress(peer(next.source()));
-    packet.put(payload);
-    updateReadBytes(payload.length);
-    return payload.length;
+    next.writePayload(packet.getRawBuffer());
+    updateReadBytes(length);
+    return length;
   }
 
   @Override
@@ -185,18 +184,17 @@ public final class LoRaEndPoint extends EndPoint implements LoRaEndPointMXBean {
     if (!buffer.hasRemaining() || buffer.remaining() > device.maxPayload()) {
       throw new IOException("Invalid LoRa payload length");
     }
-    byte[] bytes = new byte[buffer.remaining()];
-    buffer.duplicate().get(bytes);
+    int length = buffer.remaining();
     Delivery current = delivery;
-    device.send(this, new LoRaPacket(networkId, node, destination, bytes), current.fPort(), current.confirmed());
+    device.send(this, LoRaPacket.fromBuffer(networkId, node, destination, buffer), current.fPort(), current.confirmed());
     buffer.position(buffer.limit());
     sent.increment();
-    updateWriteBytes(bytes.length);
+    updateWriteBytes(length);
     LoRaEndPointConnectionInfoDTO info = peers.get(destination);
     if (info != null) {
       info.setLastWriteTime(getLastWrite());
     }
-    return bytes.length;
+    return length;
   }
 
   public LoRaEndPointInfoDTO info() {
@@ -309,24 +307,5 @@ public final class LoRaEndPoint extends EndPoint implements LoRaEndPointMXBean {
   @Override
   public String getRemoteSocketAddress() {
     return server.getUrl().toString();
-  }
-
-  // SelectorTask expects a key so it can withdraw write interest once its outbound queue drains.
-  private final class RadioKey extends SelectionKey {
-    private volatile boolean valid = true;
-    private volatile int interests;
-
-    @Override public SelectableChannel channel() { return null; }
-    @Override public Selector selector() { return null; }
-    @Override public boolean isValid() { return valid; }
-    @Override public void cancel() { valid = false; }
-    @Override public int interestOps() { return interests; }
-    @Override public SelectionKey interestOps(int ops) {
-      interests = ops;
-      return this;
-    }
-    @Override public int readyOps() {
-      return interests & (incoming.isEmpty() ? OP_WRITE : OP_READ | OP_WRITE);
-    }
   }
 }

@@ -247,7 +247,7 @@ NetworkManager:
         url: lora://loraRadio0:2/
         networkId: "0x4D50"
         gatewayId: 1
-        advertiseGateway: true
+        advertiseGateway: false
         protocol: mqtt-sn
         auth: anon
         selectorThreadCount: 1

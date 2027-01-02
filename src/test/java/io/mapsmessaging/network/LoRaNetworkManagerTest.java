@@ -42,7 +42,7 @@ import static org.mockito.Mockito.*;
 class LoRaNetworkManagerTest {
 
   @Test
-  void sameRadioAndNodeOnDifferentNetworksStartAndStopIndependently() throws Exception {
+  void same_radio_and_node_on_different_networks_start_and_stop_independently() throws Exception {
     NetworkManagerConfig config = new NetworkManagerConfig();
     config.setEndPointServerConfigList(List.of(listener("sensors", "0x4D50"), listener("weather", "0x4D51")));
     FeatureManager features = mock(FeatureManager.class);

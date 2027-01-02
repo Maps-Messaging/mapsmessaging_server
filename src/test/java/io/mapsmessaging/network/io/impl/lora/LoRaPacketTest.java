@@ -23,6 +23,7 @@ import io.mapsmessaging.network.io.impl.NetworkInfoHelper;
 import org.junit.jupiter.api.Test;
 
 import java.net.SocketException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
@@ -30,7 +31,23 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class LoRaPacketTest {
   @Test
-  void standardCrcCheckVectorCoversHeaderAndPayload() {
+  void packet_owns_its_bytes_without_consuming_the_source_buffer() {
+    ByteBuffer source = ByteBuffer.wrap(new byte[] {0, 1, 2, 3});
+    source.position(1);
+    LoRaPacket packet = LoRaPacket.fromBuffer(42, 2, 7, source);
+    assertEquals(1, source.position());
+    source.put(1, (byte) 5);
+    byte[] frame = packet.encode();
+    LoRaPacket decoded = LoRaPacket.decode(frame);
+    frame[LoRaPacket.HEADER] = 6;
+    decoded.payload()[0] = 7;
+    ByteBuffer destination = ByteBuffer.allocate(decoded.payloadLength());
+    decoded.writePayload(destination);
+    assertArrayEquals(new byte[] {1, 2, 3}, destination.array());
+  }
+
+  @Test
+  void standard_crc_check_vector_covers_header_and_payload() {
     LoRaPacket packet = new LoRaPacket(0x3132, 0x33, 0x34, "56789".getBytes(StandardCharsets.US_ASCII));
     byte[] bytes = packet.encode();
     assertArrayEquals(new byte[] {'1','2','3','4','5','6','7','8','9',0x29,(byte) 0xb1}, bytes);
@@ -46,7 +63,7 @@ class LoRaPacketTest {
   }
 
   @Test
-  void enforcesAddressAndPayloadLimits() throws SocketException {
+  void enforces_address_and_payload_limits() throws SocketException {
     LoRaInterfaceInformation info = new LoRaInterfaceInformation(LoRaPacket.MTU, null);
     assertNull(info.getBroadcast());
     assertEquals(249, NetworkInfoHelper.getMTU(info, 20480));

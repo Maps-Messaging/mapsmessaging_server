@@ -19,11 +19,8 @@
 
 package io.mapsmessaging.dto.rest.config.lora;
 
-import com.fasterxml.jackson.annotation.JsonProperty;
 import io.mapsmessaging.dto.rest.config.BaseConfigDTO;
 import io.mapsmessaging.dto.rest.config.network.SerialDeviceDTO;
-import io.mapsmessaging.lora.api.JoinMode;
-import io.mapsmessaging.lora.api.LoRaWanClass;
 import io.mapsmessaging.lora.api.WorkMode;
 import io.mapsmessaging.lora.dto.LoRaLinkProviderType;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -47,34 +44,8 @@ public class LoRaDeviceConfigDTO extends BaseConfigDTO {
   @Schema(description = "Suppress modem echoes of transmitted commands", example = "true", defaultValue = "false")
   private boolean echoSuppression;
   @Schema(description = "Radio parameters for P2P mode")
-  private P2P p2p;
+  private LoRaP2PConfigDTO p2p;
   @ToString.Exclude
   @Schema(description = "LoRaWAN provisioning and activation settings")
-  private LoRaWan lorawan;
-
-  @Schema(name = "LoRaP2PSettings")
-  public record P2P(long frequencyHz, int spreadingFactor, int bandwidthIndex, int codingRate, int preambleLength, int transmitPowerDbm) {
-  }
-
-  @Schema(name = "LoRaWanSettings")
-  public record LoRaWan(int bandId, String channelMask, LoRaWanClass deviceClass, boolean adaptiveDataRate, int dataRate,
-                        JoinMode joinMode, boolean joinOnStartup, Otaa otaa, Abp abp) {
-  }
-
-  @Schema(name = "LoRaOtaaSettings")
-  public record Otaa(String deviceEui, String applicationEui, @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String applicationKey) {
-    @Override
-    public String toString() {
-      return "OTAA";
-    }
-  }
-
-  @Schema(name = "LoRaAbpSettings")
-  public record Abp(String deviceAddress, @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String networkSessionKey,
-                    @JsonProperty(access = JsonProperty.Access.WRITE_ONLY) String applicationSessionKey) {
-    @Override
-    public String toString() {
-      return "ABP";
-    }
-  }
+  private LoRaWanConfigDTO lorawan;
 }

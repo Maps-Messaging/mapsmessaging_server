@@ -19,21 +19,13 @@
 
 package io.mapsmessaging.config;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
-
-import com.fasterxml.jackson.databind.ObjectMapper;
 import io.mapsmessaging.config.network.EndPointServerConfig;
 import io.mapsmessaging.config.network.impl.LoRaEndPointConfig;
 import io.mapsmessaging.config.network.impl.UdpConfig;
 import io.mapsmessaging.configuration.ConfigurationProperties;
 import io.mapsmessaging.configuration.file.FileYamlPropertyManager;
 import io.mapsmessaging.dto.rest.config.lora.LoRaDeviceConfigDTO;
+import io.mapsmessaging.dto.rest.config.lora.LoRaP2PConfigDTO;
 import io.mapsmessaging.dto.rest.config.network.EndPointConfigDTO;
 import io.mapsmessaging.dto.rest.config.network.impl.LoRaEndPointConfigDTO;
 import io.mapsmessaging.lora.api.JoinMode;
@@ -41,15 +33,25 @@ import io.mapsmessaging.lora.api.LoRaWanConfig;
 import io.mapsmessaging.lora.api.WorkMode;
 import io.mapsmessaging.lora.dto.LoRaLinkCreateRequest;
 import io.mapsmessaging.lora.dto.LoRaLinkProviderType;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.yaml.snakeyaml.Yaml;
+
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
-import org.yaml.snakeyaml.Yaml;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LoRaConfigurationTest {
 
@@ -96,7 +98,7 @@ class LoRaConfigurationTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"main", "test"})
-  void physicalYamlMapsBothModesAndRoundTrips(String source) throws IOException {
+  void physical_yaml_maps_both_modes_and_round_trips(String source) throws IOException {
     LoRaDeviceManagerConfig config = new LoRaDeviceManagerConfig(resource(source, "LoRaDevice"));
     assertEquals(2, config.getDeviceConfigList().size());
     LoRaDeviceConfigDTO p2p = config.getDeviceConfigList().getFirst();
@@ -123,7 +125,7 @@ class LoRaConfigurationTest {
   }
 
   @Test
-  void abpCredentialsPersistWithoutBeingExposedByRestOrToString() throws IOException {
+  void abp_credentials_persist_without_being_exposed_by_rest_or_to_string() throws IOException {
     LoRaDeviceManagerConfig config = new LoRaDeviceManagerConfig(yaml(ABP));
     LoRaDeviceConfigDTO device = config.getDeviceConfigList().getFirst();
     assertFalse(device.getLorawan().joinOnStartup());
@@ -144,7 +146,7 @@ class LoRaConfigurationTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"9.15E8", "'9.15E8'", "915000000"})
-  void readsIntegralRadioValuesAcrossNumericRepresentations(String frequency) {
+  void reads_integral_radio_values_across_numeric_representations(String frequency) {
     ConfigurationProperties settings = yaml("""
         data:
           name: radio
@@ -154,11 +156,11 @@ class LoRaConfigurationTest {
           p2p: {frequencyHz: %s, spreadingFactor: 7.0, bandwidthIndex: 0.0, codingRate: 0.0, preambleLength: 8.0, transmitPowerDbm: 14.0}
         """.formatted(frequency));
     LoRaDeviceConfigDTO device = new LoRaDeviceManagerConfig(settings).getDeviceConfigList().getFirst();
-    assertEquals(new LoRaDeviceConfigDTO.P2P(915000000L, 7, 0, 0, 8, 14), device.getP2p());
+    assertEquals(new LoRaP2PConfigDTO(915000000L, 7, 0, 0, 8, 14), device.getP2p());
   }
 
   @Test
-  void readsDecimalLoRaWanSettingsAndEndpointAddresses() {
+  void reads_decimal_lora_wan_settings_and_endpoint_addresses() {
     LoRaDeviceManagerConfig config = new LoRaDeviceManagerConfig(yaml(ABP.replace("bandId: 6", "bandId: 6.0")));
     assertEquals(6, config.getDeviceConfigList().getFirst().getLorawan().bandId());
     LoRaEndPointConfig endpoint = new LoRaEndPointConfig(URL, yaml("networkId: 19793.0\nfPort: 10.0"));
@@ -168,12 +170,12 @@ class LoRaConfigurationTest {
 
   @ParameterizedTest
   @ValueSource(strings = {"", "bandId: ''", "bandId: bad"})
-  void rejectsMissingOrInvalidBandId(String field) {
+  void rejects_missing_or_invalid_band_id(String field) {
     assertThrows(IllegalArgumentException.class, () -> new LoRaDeviceManagerConfig(yaml(ABP.replace("bandId: 6", field))));
   }
 
   @Test
-  void rejectsInvalidPhysicalConfiguration() {
+  void rejects_invalid_physical_configuration() {
     for (String text : List.of(ABP.replace("FEATHER_AT", "INVALID"), ABP.replace("mode: LORAWAN", "mode: P2P"),
         ABP.replace("joinMode: ABP", "joinMode: OTAA"), ABP.replace("port: simulated,", ""), ABP.replace("name: radio", "name: radio\n  networkId: 42"),
         ABP.replace("networkSessionKey:", "wrong:"))) {
@@ -185,13 +187,16 @@ class LoRaConfigurationTest {
   }
 
   @Test
-  void networkExamplesBindPhysicalNamesAndRoundTrip() throws IOException {
+  void network_examples_bind_physical_names_and_round_trip() throws IOException {
     List<LoRaDeviceConfigDTO> devices = new LoRaDeviceManagerConfig(resource("main", "LoRaDevice")).getDeviceConfigList();
     List<?> data = assertInstanceOf(List.class, resource("main", "NetworkManager").get("data"));
     int count = 0;
     for (Object entry : data) {
       ConfigurationProperties properties = (ConfigurationProperties) entry;
-      if (!properties.getProperty("url", "").startsWith("lora://")) continue;
+      if (!properties.getProperty("url", "").startsWith("lora://")) {
+        continue;
+      }
+      assertFalse(properties.getBooleanProperty("advertiseGateway", false));
       EndPointServerConfig endpoint = new EndPointServerConfig(properties);
       LoRaEndPointConfig config = assertInstanceOf(LoRaEndPointConfig.class, endpoint.getEndPointConfig());
       assertTrue(devices.stream().anyMatch(device -> endpoint.getUrl().startsWith("lora://" + device.getName() + ":")));
@@ -208,7 +213,7 @@ class LoRaConfigurationTest {
   }
 
   @Test
-  void networkIdSeparatesIdenticalDeviceAddressesDuringLoadAndUpdate() {
+  void network_id_separates_identical_device_addresses_during_load_and_update() {
     String entries = """
         data:
           - {name: sensors, url: 'lora://radio:2/', protocol: mqtt-sn}
@@ -225,7 +230,7 @@ class LoRaConfigurationTest {
   }
 
   @Test
-  void endpointDefaultsUpdatesAndJsonType() throws IOException {
+  void endpoint_defaults_updates_and_json_type() throws IOException {
     LoRaEndPointConfig config = new LoRaEndPointConfig(URL, new ConfigurationProperties());
     assertEquals(0x4D50, config.getNetworkId());
     assertEquals(1, config.getFPort());
@@ -247,14 +252,15 @@ class LoRaConfigurationTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"networkId: -1", "networkId: 65536", "networkId: '0x10000'", "networkId: bad", "fPort: 0", "fPort: 224", "fPort: bad"})
-  void rejectsInvalidEndpointFields(String yaml) {
+  @ValueSource(strings = {"networkId: -1", "networkId: 65536", "networkId: '0x10000'", "networkId: bad", "networkId: 4294987089",
+      "fPort: 4294967306", "fPort: 0", "fPort: 224", "fPort: bad"})
+  void rejects_invalid_endpoint_fields(String yaml) {
     assertThrows(IllegalArgumentException.class, () -> new LoRaEndPointConfig(URL, yaml(yaml)));
   }
 
   @ParameterizedTest
   @ValueSource(strings = {"lora://radio/", "lora://radio:0/", "lora://radio:255/", "lora://radio:abc/", "lora://:1/"})
-  void rejectsInvalidLocalAddress(String url) {
+  void rejects_invalid_local_address(String url) {
     assertThrows(IllegalArgumentException.class, () -> new LoRaEndPointConfig(url, new ConfigurationProperties()));
   }
 }

@@ -20,21 +20,57 @@
 package io.mapsmessaging.network.io.impl.lora;
 
 import java.nio.ByteBuffer;
-import java.util.Arrays;
 
 /** MAPS datagram header in network byte order. Network IDs filter traffic but do not authenticate it. */
-record LoRaPacket(int networkId, int source, int destination, byte[] payload) {
+final class LoRaPacket {
   static final int HEADER = 4;
   static final int TRAILER = 2;
   static final int MTU = 255;
   static final int OVERHEAD = HEADER + TRAILER;
   static final int BROADCAST = 255;
 
-  LoRaPacket {
-    if (!valid(networkId, source, destination) || payload == null || payload.length == 0 || payload.length > MTU - OVERHEAD) {
+  private final int networkId;
+  private final int source;
+  private final int destination;
+  private final byte[] payload;
+
+  LoRaPacket(int networkId, int source, int destination, byte[] payload) {
+    this(networkId, source, destination, payload == null ? null : ByteBuffer.wrap(payload));
+  }
+
+  private LoRaPacket(int networkId, int source, int destination, ByteBuffer input) {
+    if (!valid(networkId, source, destination) || input == null || !input.hasRemaining() || input.remaining() > MTU - OVERHEAD) {
       throw new IllegalArgumentException("Invalid MAPS LoRa datagram");
     }
-    payload = payload.clone();
+    this.networkId = networkId;
+    this.source = source;
+    this.destination = destination;
+    payload = new byte[input.remaining()];
+    input.get(payload);
+  }
+
+  static LoRaPacket fromBuffer(int networkId, int source, int destination, ByteBuffer input) {
+    return new LoRaPacket(networkId, source, destination, input.duplicate());
+  }
+
+  int networkId() {
+    return networkId;
+  }
+
+  int source() {
+    return source;
+  }
+
+  int destination() {
+    return destination;
+  }
+
+  int payloadLength() {
+    return payload.length;
+  }
+
+  void writePayload(ByteBuffer target) {
+    target.put(payload);
   }
 
   private static boolean valid(int networkId, int source, int destination) {
@@ -65,15 +101,14 @@ record LoRaPacket(int networkId, int source, int destination, byte[] payload) {
     if (!valid(network, sender, target)) {
       return new Result(null, Rejection.MALFORMED);
     }
-    return new Result(new LoRaPacket(network, sender, target, Arrays.copyOfRange(frame, HEADER, end)), null);
+    return new Result(new LoRaPacket(network, sender, target, input.limit(end)), null);
   }
 
   boolean matches(int network, int node) {
     return networkId == network && source != node && (destination == node || destination == BROADCAST);
   }
 
-  @Override
-  public byte[] payload() {
+  byte[] payload() {
     return payload.clone();
   }
 
